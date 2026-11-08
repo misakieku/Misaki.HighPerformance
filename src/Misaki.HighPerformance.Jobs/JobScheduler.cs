@@ -1270,7 +1270,8 @@ public sealed unsafe partial class JobScheduler : IDisposable
     /// </summary>
     /// <param name="handle">The handle of the job to wait for.</param>
     /// <param name="inlineExecution">A value indicating whether to help execute the job while waiting. Defaults to true. Only ONE external thread is allowed to help execute jobs if you rely on thread local storage.</param>
-    public void Wait(JobHandle handle, bool inlineExecution = true)
+    /// <param name="waitThreshold">The number of times to spin before yielding. Defaults to 500.</param>
+    public void Wait(JobHandle handle, bool inlineExecution = true, int waitThreshold = 500)
     {
         if (!handle.IsValid)
         {
@@ -1318,7 +1319,7 @@ public sealed unsafe partial class JobScheduler : IDisposable
 
             if (!madeProgress)
             {
-                spin.SpinOnce(500);
+                spin.SpinOnce(waitThreshold);
             }
         }
     }
@@ -1328,23 +1329,11 @@ public sealed unsafe partial class JobScheduler : IDisposable
     /// </summary>
     /// <remarks>
     /// The collection handles will be reordered in-place to move completed handles to the front.
-    /// This method will help execute the jobs while waiting. Only ONE external thread is allowed to help execute jobs if you rely on thread local storage.
-    /// </remarks>
-    /// <param name="handles">A collection of job handles to wait for.</param>
-    public void WaitAll(params Span<JobHandle> handles)
-    {
-        WaitAll(true, handles);
-    }
-
-    /// <summary>
-    /// Blocks the calling thread until all specified job handles have completed.
-    /// </summary>
-    /// <remarks>
-    /// The collection handles will be reordered in-place to move completed handles to the front.
     /// </remarks>
     /// <param name="inlineExecution">A value indicating whether to help execute the job while waiting. Defaults to true. Only ONE external thread is allowed to help execute jobs if you rely on thread local storage.</param>
+    /// <param name="waitThreshold">The number of times to spin before yielding.</param>
     /// <param name="handles">A collection of job handles to wait for.</param>
-    public void WaitAll(bool inlineExecution, params Span<JobHandle> handles)
+    public void WaitAll(bool inlineExecution, int waitThreshold, params Span<JobHandle> handles)
     {
         if (handles.Length == 0)
         {
@@ -1353,7 +1342,7 @@ public sealed unsafe partial class JobScheduler : IDisposable
 
         var callerThreadIndex = WorkerThread.ThreadIndex;
         var spin = new YieldOnlySpin();
-        var threshold = handles.Length * 300;
+        var threshold = handles.Length * waitThreshold;
         var completedCount = 0;
 
         while (true)
@@ -1405,14 +1394,41 @@ public sealed unsafe partial class JobScheduler : IDisposable
     }
 
     /// <summary>
+    /// Blocks the calling thread until all specified job handles have completed.
+    /// </summary>
+    /// <remarks>
+    /// The collection handles will be reordered in-place to move completed handles to the front.
+    /// This method will help execute the jobs while waiting. Only ONE external thread is allowed to help execute jobs if you rely on thread local storage.
+    /// </remarks>
+    /// <param name="handles">A collection of job handles to wait for.</param>
+    public void WaitAll(params Span<JobHandle> handles)
+    {
+        WaitAll(true, 500, handles);
+    }
+
+    /// <summary>
+    /// Blocks the calling thread until all specified job handles have completed.
+    /// </summary>
+    /// <remarks>
+    /// The collection handles will be reordered in-place to move completed handles to the front.
+    /// </remarks>
+    /// <param name="inlineExecution">A value indicating whether to help execute the job while waiting. Defaults to true. Only ONE external thread is allowed to help execute jobs if you rely on thread local storage.</param>
+    /// <param name="handles">A collection of job handles to wait for.</param>
+    public void WaitAll(bool inlineExecution, params Span<JobHandle> handles)
+    {
+        WaitAll(inlineExecution, 500, handles);
+    }
+
+    /// <summary>
     /// Waits until any of the specified job handles has completed and returns the first completed handle.
     /// </summary>
+    /// <param name="waitThreshold">The number of times to spin before yielding.</param>
     /// <param name="handles">A read-only span containing the job handles to monitor for completion.</param>
     /// <returns>The first job handle from the provided collection that has completed.</returns>
-    public JobHandle WaitAny(params ReadOnlySpan<JobHandle> handles)
+    public JobHandle WaitAny(int waitThreshold, params ReadOnlySpan<JobHandle> handles)
     {
         var spin = new YieldOnlySpin();
-        var threshold = handles.Length * 300;
+        var threshold = handles.Length * waitThreshold;
 
         while (true)
         {
@@ -1426,6 +1442,16 @@ public sealed unsafe partial class JobScheduler : IDisposable
 
             spin.SpinOnce(threshold);
         }
+    }
+
+    /// <summary>
+    /// Waits until any of the specified job handles has completed and returns the first completed handle.
+    /// </summary>
+    /// <param name="handles">A read-only span containing the job handles to monitor for completion.</param>
+    /// <returns>The first job handle from the provided collection that has completed.</returns>
+    public JobHandle WaitAny(params ReadOnlySpan<JobHandle> handles)
+    {
+        return WaitAny(500, handles);
     }
 
     /// <summary>
