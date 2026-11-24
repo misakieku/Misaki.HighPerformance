@@ -1,8 +1,23 @@
 using System.Collections;
+using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
 using System.Runtime.CompilerServices;
 
 namespace Misaki.HighPerformance.Collections;
+
+internal sealed class SparseSetDebugView<T>
+    where T : notnull
+{
+    private readonly SparseSet<T> _sparseSet;
+
+    public SparseSetDebugView(SparseSet<T> sparseSet)
+    {
+        _sparseSet = sparseSet;
+    }
+
+    [DebuggerBrowsable(DebuggerBrowsableState.RootHidden)]
+    public T[] Items => _sparseSet.DebugToArray();
+}
 
 /// <summary>
 /// A sparse set data structure that provides O(1) insertion, deletion, and lookup operations.
@@ -11,6 +26,8 @@ namespace Misaki.HighPerformance.Collections;
 /// Sparse indices work like entity IDs and are automatically generated.
 /// </summary>
 /// <typeparam name="T">Represents a type that can be stored in the sparse set.</typeparam>
+[DebuggerDisplay("Count = {Count}, Capacity = {Capacity}")]
+[DebuggerTypeProxy(typeof(SparseSetDebugView<>))]
 public class SparseSet<T> : IEnumerable<T>
     where T : notnull
 {
@@ -57,6 +74,8 @@ public class SparseSet<T> : IEnumerable<T>
 
     public int Count => _count;
     public int Capacity => _capacity;
+
+    internal T[] DebugToArray() => _dense.AsSpan(0, _count).ToArray();
 
     public Enumerator GetEnumerator() => new(this);
     IEnumerator<T> IEnumerable<T>.GetEnumerator() => GetEnumerator();

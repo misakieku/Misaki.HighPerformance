@@ -31,6 +31,46 @@ public unsafe struct UnsafeParallelHashMapData<TKey, TValue>
     public AllocationHandle allocationHandle;
 }
 
+internal sealed unsafe class UnsafeParallelHashMapDebugView<TKey, TValue>
+    where TKey : unmanaged, IEquatable<TKey>
+    where TValue : unmanaged
+{
+    private readonly UnsafeParallelHashMap<TKey, TValue> _hashMap;
+
+    public UnsafeParallelHashMapDebugView(UnsafeParallelHashMap<TKey, TValue> hashMap)
+    {
+        _hashMap = hashMap;
+    }
+
+    [DebuggerBrowsable(DebuggerBrowsableState.RootHidden)]
+    public KeyValuePair<TKey, TValue>[] Items
+    {
+        get
+        {
+            var data = _hashMap._data;
+            if (data == null || data->buffer == null)
+            {
+                return Array.Empty<KeyValuePair<TKey, TValue>>();
+            }
+
+            var items = new List<KeyValuePair<TKey, TValue>>();
+            var bucketCount = data->bucketCapacityMask + 1;
+            for (var b = 0; b < bucketCount; b++)
+            {
+                var entryIdx = data->buckets[b];
+                while ((uint)entryIdx < (uint)data->capacity)
+                {
+                    items.Add(new KeyValuePair<TKey, TValue>(data->keys[entryIdx], data->values[entryIdx]));
+                    entryIdx = data->next[entryIdx];
+                }
+            }
+
+            return items.ToArray();
+        }
+    }
+}
+
+[DebuggerTypeProxy(typeof(UnsafeParallelHashMapDebugView<,>))]
 public unsafe struct UnsafeParallelHashMap<TKey, TValue> : IDisposable
     where TKey : unmanaged, IEquatable<TKey>
     where TValue : unmanaged

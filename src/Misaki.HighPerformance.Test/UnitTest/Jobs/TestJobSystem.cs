@@ -979,19 +979,78 @@ public class TestJobSystem
     }
 
 #if MHP_ENABLE_PROFILING
+    private sealed class RecordingJobProfiler : IJobProfiler
+    {
+        public readonly System.Collections.Concurrent.ConcurrentQueue<(int ThreadIndex, WorkerThreadState State)> StateEvents = new();
+        public readonly System.Collections.Concurrent.ConcurrentQueue<(int ThreadIndex, JobHandle Handle, JobHandle ParentHandle, JobPriority Priority, string? JobTypeName)> BeginEvents = new();
+        public readonly System.Collections.Concurrent.ConcurrentQueue<(int ThreadIndex, JobHandle Handle)> EndEvents = new();
+
+        public void OnWorkerStateChanged(int threadIndex, WorkerThreadState state)
+        {
+            StateEvents.Enqueue((threadIndex, state));
+        }
+
+        public void OnBeginJob(int threadIndex, JobHandle handle, JobHandle parentHandle, JobPriority priority, string? jobTypeName)
+        {
+            BeginEvents.Enqueue((threadIndex, handle, parentHandle, priority, jobTypeName));
+        }
+
+        public void OnEndJob(int threadIndex, JobHandle handle)
+        {
+            EndEvents.Enqueue((threadIndex, handle));
+        }
+    }
+
+    private unsafe struct ParentWithChildProfilingJob : IJob
+    {
+        public int* output;
+
+        public void Execute(ref readonly JobExecutionContext ctx)
+        {
+            var childJob = new SimpleWriteJob
+            {
+                output = output,
+                value = 42,
+            };
+
+            ctx.ScheduleChild(in childJob, false, JobPriority.High);
+        }
+    }
+
+    private unsafe struct SimpleWriteJob : IJob
+    {
+        public int* output;
+        public int value;
+
+        public void Execute(ref readonly JobExecutionContext ctx)
+        {
+            *output = value;
+        }
+    }
+
+    private struct SignalWaitJob : IJob
+    {
+        public ManualResetEventSlim gate;
+
+        public void Execute(ref readonly JobExecutionContext ctx)
+        {
+            gate.Wait();
+        }
+    }
+
     [TestMethod]
     public unsafe void TestProfiling()
     {
+        var profiler = new RecordingJobProfiler();
         var desc = new JobSchedulerDesc
         {
             ThreadCount = 2,
             ThreadPriority = ThreadPriority.Normal,
             DependencyChainCapacity = 64,
+            Profiler = profiler,
         };
 
         using var scheduler = new JobScheduler(in desc);
-        var events = new System.Collections.Concurrent.ConcurrentBag<WorkerThreadStateEvent>();
-        scheduler.OnWorkerThreadStateChanged += (ev) => events.Add(ev);
 
         var result = stackalloc float[1];
         var job = new TwoSumJob
@@ -1001,16 +1060,59 @@ public class TestJobSystem
             result = result
         };
 
-        var handle = scheduler.Schedule(ref job);
+        var handle = scheduler.Schedule(ref job, JobPriority.High);
         scheduler.Wait(handle);
 
         Assert.AreEqual(30f, *result);
-        
-        // Ensure we captured some state transitions (at least Executing)
-        Assert.IsTrue(events.Count > 0);
-        var executingEvents = events.Where(e => e.State == WorkerThreadState.Executing).ToList();
-        Assert.IsTrue(executingEvents.Count > 0);
-        Assert.IsTrue(executingEvents.Any(e => e.JobTypeName == nameof(TwoSumJob)));
+
+        var begins = profiler.BeginEvents.ToArray();
+        var ends = profiler.EndEvents.ToArray();
+        var states = profiler.StateEvents.ToArray();
+
+        Assert.IsTrue(states.Any(e => e.State == WorkerThreadState.Executing));
+        Assert.IsTrue(begins.Any(e => e.Handle == handle && e.ParentHandle == JobHandle.Invalid && e.Priority == JobPriority.High && e.JobTypeName == nameof(TwoSumJob)));
+        Assert.IsTrue(ends.Any(e => e.Handle == handle));
+    }
+
+    [TestMethod]
+    public unsafe void TestProfiling_ChildParentAndWaitingState()
+    {
+        var profiler = new RecordingJobProfiler();
+        var desc = new JobSchedulerDesc
+        {
+            ThreadCount = 2,
+            ThreadPriority = ThreadPriority.Normal,
+            DependencyChainCapacity = 64,
+            Profiler = profiler,
+        };
+
+        using var scheduler = new JobScheduler(in desc);
+
+        var output = 0;
+        var parentJob = new ParentWithChildProfilingJob { output = &output };
+        var parentHandle = scheduler.Schedule(in parentJob, JobPriority.Normal);
+        scheduler.Wait(parentHandle);
+
+        Assert.AreEqual(42, output);
+
+        var begins = profiler.BeginEvents.ToArray();
+        Assert.IsTrue(begins.Any(e => e.JobTypeName == nameof(SimpleWriteJob) && e.ParentHandle == parentHandle && e.Priority == JobPriority.High));
+
+        using var gate = new ManualResetEventSlim(false);
+        var waitJob = new SignalWaitJob { gate = gate };
+        var waitHandle = scheduler.Schedule(in waitJob);
+
+        // Release gate from background thread after a short delay so Wait(..., inlineExecution: false) enters Waiting state
+        ThreadPool.QueueUserWorkItem(_ =>
+        {
+            Thread.Sleep(20);
+            gate.Set();
+        });
+
+        scheduler.Wait(waitHandle, inlineExecution: false);
+
+        var states = profiler.StateEvents.ToArray();
+        Assert.IsTrue(states.Any(e => e.ThreadIndex == 0 && e.State == WorkerThreadState.Waiting));
     }
 #endif
 }

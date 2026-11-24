@@ -39,6 +39,14 @@ public struct JobSchedulerDesc()
     {
         get; set;
     }
+
+    /// <summary>
+    /// Gets or sets an optional profiler sink used when MHP_ENABLE_PROFILING is defined.
+    /// </summary>
+    public IJobProfiler? Profiler
+    {
+        get; set;
+    }
 }
 
 internal sealed class WaitItem : IThreadPoolWorkItem
@@ -137,18 +145,14 @@ public sealed unsafe partial class JobScheduler : IDisposable
 
     private readonly object? _state;
 
+#if MHP_ENABLE_PROFILING
+    private readonly IJobProfiler? _profiler;
+#endif
+
     private bool _disposed = false;
 
     internal object? State => _state;
     internal bool IsCancellationRequested => _cts.IsCancellationRequested;
-
-    /// <summary>
-    /// An event that is triggered whenever a worker thread changes its state.
-    /// </summary>
-    /// <remarks>
-    /// This event will execute on worker threads directly, and never been fired when MHP_ENABLE_PROFILING is not defined.
-    /// </remarks>
-    public event Action<WorkerThreadStateEvent>? OnWorkerThreadStateChanged;
 
     /// <summary>
     /// Gets the number of worker threads managed by the job scheduler.
@@ -191,6 +195,9 @@ public sealed unsafe partial class JobScheduler : IDisposable
         _workerThreadCount = workerCount;
         _helperThreadCount = 1;
         _state = desc.State;
+#if MHP_ENABLE_PROFILING
+        _profiler = desc.Profiler;
+#endif
 
         _workerThreads = new WorkerThread[workerCount + _helperThreadCount];
 
@@ -521,15 +528,29 @@ public sealed unsafe partial class JobScheduler : IDisposable
 
     [Conditional("MHP_ENABLE_PROFILING")]
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    internal void BroadcastStateChange(int threadIndex, WorkerThreadState state, string? jobTypeName = null)
+    internal void BroadcastStateChange(int threadIndex, WorkerThreadState state)
     {
-        OnWorkerThreadStateChanged?.Invoke(new WorkerThreadStateEvent
-        {
-            ThreadIndex = threadIndex,
-            State = state,
-            Timestamp = Stopwatch.GetTimestamp(),
-            JobTypeName = jobTypeName,
-        });
+#if MHP_ENABLE_PROFILING
+        _profiler?.OnWorkerStateChanged(threadIndex, state);
+#endif
+    }
+
+    [Conditional("MHP_ENABLE_PROFILING")]
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal void BroadcastBeginJob(int threadIndex, JobHandle handle, JobHandle parentHandle, JobPriority priority, string? jobTypeName)
+    {
+#if MHP_ENABLE_PROFILING
+        _profiler?.OnBeginJob(threadIndex, handle, parentHandle, priority, jobTypeName);
+#endif
+    }
+
+    [Conditional("MHP_ENABLE_PROFILING")]
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal void BroadcastEndJob(int threadIndex, JobHandle handle)
+    {
+#if MHP_ENABLE_PROFILING
+        _profiler?.OnEndJob(threadIndex, handle);
+#endif
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -832,7 +853,7 @@ public sealed unsafe partial class JobScheduler : IDisposable
             jobRanges = JobRanges.Single,
             parentJob = parent,
 #if MHP_ENABLE_PROFILING
-            jobTypeName = typeof(T).Name,
+            jobTypeName = JobTypeMetadata<T>.Name,
 #endif
         };
 
@@ -929,7 +950,7 @@ public sealed unsafe partial class JobScheduler : IDisposable
             },
             parentJob = parent,
 #if MHP_ENABLE_PROFILING
-            jobTypeName = typeof(T).Name,
+            jobTypeName = JobTypeMetadata<T>.Name,
 #endif
         };
 
@@ -1034,7 +1055,7 @@ public sealed unsafe partial class JobScheduler : IDisposable
             },
             parentJob = parent,
 #if MHP_ENABLE_PROFILING
-            jobTypeName = typeof(T).Name,
+            jobTypeName = JobTypeMetadata<T>.Name,
 #endif
         };
 
@@ -1131,7 +1152,7 @@ public sealed unsafe partial class JobScheduler : IDisposable
             jobRanges = jobDesc.jobRanges,
             parentJob = jobDesc.parentJob,
 #if MHP_ENABLE_PROFILING
-            jobTypeName = typeof(T).Name,
+            jobTypeName = JobTypeMetadata<T>.Name,
 #endif
         };
 
@@ -1280,11 +1301,20 @@ public sealed unsafe partial class JobScheduler : IDisposable
 
         var callerThreadIndex = WorkerThread.ThreadIndex;
         var spin = new YieldOnlySpin();
+#if MHP_ENABLE_PROFILING
+        var isWaiting = false;
+#endif
         while (true)
         {
             ref var jobInfo = ref _jobInfoPool.GetElementReferenceAt(handle.ID, handle.Generation, out var exist);
             if (!exist)
             {
+#if MHP_ENABLE_PROFILING
+                if (isWaiting)
+                {
+                    BroadcastStateChange(callerThreadIndex, WorkerThread.IsWorkerThread ? WorkerThreadState.Spinning : WorkerThreadState.Idle);
+                }
+#endif
                 return;
             }
 
@@ -1292,6 +1322,12 @@ public sealed unsafe partial class JobScheduler : IDisposable
             var state = JobUtility.ReadState(ref jobInfo);
             if (state == JobState.Completed)
             {
+#if MHP_ENABLE_PROFILING
+                if (isWaiting)
+                {
+                    BroadcastStateChange(callerThreadIndex, WorkerThread.IsWorkerThread ? WorkerThreadState.Spinning : WorkerThreadState.Idle);
+                }
+#endif
                 return;
             }
 
@@ -1316,6 +1352,18 @@ public sealed unsafe partial class JobScheduler : IDisposable
                     madeProgress = TryExecuteUpstream(ref jobInfo, callerThreadIndex);
                 }
             }
+
+#if MHP_ENABLE_PROFILING
+            if (madeProgress)
+            {
+                isWaiting = false;
+            }
+            else if (!isWaiting)
+            {
+                BroadcastStateChange(callerThreadIndex, WorkerThreadState.Waiting);
+                isWaiting = true;
+            }
+#endif
 
             if (!madeProgress)
             {
@@ -1344,6 +1392,9 @@ public sealed unsafe partial class JobScheduler : IDisposable
         var spin = new YieldOnlySpin();
         var threshold = handles.Length * waitThreshold;
         var completedCount = 0;
+#if MHP_ENABLE_PROFILING
+        var isWaiting = false;
+#endif
 
         while (true)
         {
@@ -1364,27 +1415,54 @@ public sealed unsafe partial class JobScheduler : IDisposable
                     var state = JobUtility.ReadState(ref jobInfo);
                     if (state == JobState.Scheduled)
                     {
-                        madeProgress = JobUtility.TryExecuteJob(this, handle, callerThreadIndex);
+                        if (JobUtility.TryExecuteJob(this, handle, callerThreadIndex))
+                        {
+                            madeProgress = true;
+                        }
                     }
                     else if (state == JobState.Running)
                     {
                         var ranges = jobInfo.jobRanges;
                         if (ranges.TotalBatches > 1 && Volatile.Read(ref jobInfo.jobRanges.currentIndex) < ranges.totalIteration)
                         {
-                            madeProgress = JobUtility.TryExecuteJob(this, handle, callerThreadIndex);
+                            if (JobUtility.TryExecuteJob(this, handle, callerThreadIndex))
+                            {
+                                madeProgress = true;
+                            }
                         }
                     }
                     else if (state == JobState.Created)
                     {
-                        madeProgress = TryExecuteUpstream(ref jobInfo, callerThreadIndex);
+                        if (TryExecuteUpstream(ref jobInfo, callerThreadIndex))
+                        {
+                            madeProgress = true;
+                        }
                     }
                 }
             }
 
             if (completedCount == handles.Length)
             {
+#if MHP_ENABLE_PROFILING
+                if (isWaiting)
+                {
+                    BroadcastStateChange(callerThreadIndex, WorkerThread.IsWorkerThread ? WorkerThreadState.Spinning : WorkerThreadState.Idle);
+                }
+#endif
                 return;
             }
+
+#if MHP_ENABLE_PROFILING
+            if (madeProgress)
+            {
+                isWaiting = false;
+            }
+            else if (!isWaiting)
+            {
+                BroadcastStateChange(callerThreadIndex, WorkerThreadState.Waiting);
+                isWaiting = true;
+            }
+#endif
 
             if (!madeProgress)
             {
@@ -1429,6 +1507,10 @@ public sealed unsafe partial class JobScheduler : IDisposable
     {
         var spin = new YieldOnlySpin();
         var threshold = handles.Length * waitThreshold;
+#if MHP_ENABLE_PROFILING
+        var callerThreadIndex = WorkerThread.ThreadIndex;
+        var isWaiting = false;
+#endif
 
         while (true)
         {
@@ -1436,9 +1518,23 @@ public sealed unsafe partial class JobScheduler : IDisposable
             {
                 if (!_jobInfoPool.Contains(handle.ID, handle.Generation))
                 {
+#if MHP_ENABLE_PROFILING
+                    if (isWaiting)
+                    {
+                        BroadcastStateChange(callerThreadIndex, WorkerThread.IsWorkerThread ? WorkerThreadState.Spinning : WorkerThreadState.Idle);
+                    }
+#endif
                     return handle;
                 }
             }
+
+#if MHP_ENABLE_PROFILING
+            if (!isWaiting)
+            {
+                BroadcastStateChange(callerThreadIndex, WorkerThreadState.Waiting);
+                isWaiting = true;
+            }
+#endif
 
             spin.SpinOnce(threshold);
         }

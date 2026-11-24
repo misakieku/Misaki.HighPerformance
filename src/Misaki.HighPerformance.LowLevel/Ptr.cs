@@ -10,10 +10,12 @@ namespace Misaki.HighPerformance.LowLevel;
 /// When a pointer is wrapped in this struct, it indicates that the code does not intend to manage the lifetime of the data being pointed to.
 /// </remarks>
 /// <typeparam name="T">The unmanaged type to which the pointer refers.</typeparam>
+[DebuggerDisplay("{DebugDisplay,nq}")]
 public readonly unsafe struct SharedPtr<T> : IEquatable<SharedPtr<T>>
     where T : unmanaged
 {
     private readonly T* _value;
+    private string DebugDisplay => _value == null ? "null" : $"{*_value} (0x{(nint)_value:X})";
 
     public SharedPtr(T* value)
     {
@@ -77,10 +79,12 @@ public readonly unsafe struct SharedPtr<T> : IEquatable<SharedPtr<T>>
 /// </remarks>
 /// <typeparam name="T">The unmanaged type of the value to which the pointer refers.</typeparam>
 [NonCopyable]
+[DebuggerDisplay("{DebugDisplay,nq}")]
 public unsafe struct UniquePtr<T> : IEquatable<UniquePtr<T>>
     where T : unmanaged
 {
     private T* _value;
+    private readonly string DebugDisplay => _value == null ? "null" : $"{*_value} (0x{(nint)_value:X})";
 
     public UniquePtr(T* value)
     {

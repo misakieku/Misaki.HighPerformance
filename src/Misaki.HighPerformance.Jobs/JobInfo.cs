@@ -297,7 +297,8 @@ internal static class JobUtility
         if (jobInfo.pExecutionFunc != null)
         {
 #if MHP_ENABLE_PROFILING
-            jobScheduler.BroadcastStateChange(callerThreadIndex, WorkerThreadState.Executing, jobInfo.jobTypeName);
+            jobScheduler.BroadcastStateChange(callerThreadIndex, WorkerThreadState.Executing);
+            jobScheduler.BroadcastBeginJob(callerThreadIndex, handle, jobInfo.parentJob, jobInfo.priority, jobInfo.jobTypeName);
 #endif
 
             var ctx = new JobExecutionContext
@@ -311,6 +312,7 @@ internal static class JobUtility
             jobInfo.pExecutionFunc(jobInfo.dataID, jobInfo.dataGeneration, ref jobInfo.jobRanges, in ctx);
 
 #if MHP_ENABLE_PROFILING
+            jobScheduler.BroadcastEndJob(callerThreadIndex, handle);
             jobScheduler.BroadcastStateChange(callerThreadIndex, WorkerThread.IsWorkerThread ? WorkerThreadState.Spinning : WorkerThreadState.Idle);
 #endif
         }
@@ -324,3 +326,10 @@ internal static class JobUtility
         return true;
     }
 }
+
+#if MHP_ENABLE_PROFILING
+internal static class JobTypeMetadata<T>
+{
+    public static readonly string Name = typeof(T).Name;
+}
+#endif

@@ -1,11 +1,27 @@
 using System.Collections;
+using System.Diagnostics;
 
 namespace Misaki.HighPerformance.Collections;
+
+internal sealed class DynamicArrayDebugView<T>
+{
+    private readonly DynamicArray<T> _array;
+
+    public DynamicArrayDebugView(DynamicArray<T> array)
+    {
+        _array = array;
+    }
+
+    [DebuggerBrowsable(DebuggerBrowsableState.RootHidden)]
+    public T[] Items => _array.AsSpan().ToArray();
+}
 
 /// <summary>
 /// A dynamically sized array that grows as elements are added and exposes span access to the active range.
 /// </summary>
 /// <typeparam name="T">Represents a type that can be stored in the dynamic array.</typeparam>
+[DebuggerDisplay("Count = {Count}, Capacity = {Capacity}")]
+[DebuggerTypeProxy(typeof(DynamicArrayDebugView<>))]
 public class DynamicArray<T> : IEnumerable<T>, IList<T>
 {
     private T[] _array;

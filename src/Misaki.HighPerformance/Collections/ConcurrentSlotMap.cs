@@ -1,14 +1,41 @@
 using System.Collections;
 using System.Collections.Concurrent;
+using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
 using System.Runtime.CompilerServices;
 
 namespace Misaki.HighPerformance.Collections;
 
+internal sealed class ConcurrentSlotMapDebugView<T>
+{
+    private readonly ConcurrentSlotMap<T> _slotMap;
+
+    public ConcurrentSlotMapDebugView(ConcurrentSlotMap<T> slotMap)
+    {
+        _slotMap = slotMap;
+    }
+
+    [DebuggerBrowsable(DebuggerBrowsableState.RootHidden)]
+    public T[] Items
+    {
+        get
+        {
+            var items = new List<T>();
+            foreach (var item in _slotMap)
+            {
+                items.Add(item);
+            }
+            return items.ToArray();
+        }
+    }
+}
+
 /// <summary>
 /// A thread-safe slot map that supports concurrent add, remove, lookup, and update operations.
 /// </summary>
 /// <typeparam name="T">Represents a type that can be stored in the concurrent slot map.</typeparam>
+[DebuggerDisplay("Count = {Count}, Capacity = {Capacity}")]
+[DebuggerTypeProxy(typeof(ConcurrentSlotMapDebugView<>))]
 public class ConcurrentSlotMap<T> : IEnumerable<T>
 {
     private const int _CHUNK_SHIFT = 8;

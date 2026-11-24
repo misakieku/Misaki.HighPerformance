@@ -12,6 +12,9 @@ public struct SeqLock
     [FieldOffset(0)]
     private ulong _sequence;
 
+    /// <summary>
+    /// Enters a write lock. Blocks until no readers are active and no other writers are active.
+    /// </summary>
     public void EnterWrite()
     {
         var spinner = new SpinWait();
@@ -27,11 +30,18 @@ public struct SeqLock
         }
     }
 
+    /// <summary>
+    /// Exits a write lock. Should be called after a successful call to <see cref="EnterWrite"/>.
+    /// </summary>
     public void ExitWrite()
     {
         Volatile.Write(ref _sequence, _sequence + 1);
     }
 
+    /// <summary>
+    /// Begins a read operation.
+    /// </summary>
+    /// <returns>The sequence number of the read operation.</returns>
     public ulong BeginRead()
     {
         var spinner = new SpinWait();
@@ -51,6 +61,11 @@ public struct SeqLock
         }
     }
 
+    /// <summary>
+    /// Ends a read operation.
+    /// </summary>
+    /// <param name="seq">The sequence number returned by <see cref="BeginRead"/>.</param>
+    /// <returns>True if the read was successful, false otherwise.</returns>
     public bool EndRead(ulong seq)
     {
         Thread.MemoryBarrier();

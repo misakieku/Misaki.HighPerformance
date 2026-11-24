@@ -36,6 +36,39 @@ public class MemoryDiagnosticTest
     }
 
     [TestMethod]
+    public unsafe void MemorySnapshotDiff_TracksAddedAndFreed()
+    {
+        var persistent = new MemoryBlock(256, 16, AllocationHandle.Persistent);
+        var before = new MemorySnapshot();
+
+        var temp = new MemoryBlock(512, 16, AllocationHandle.Persistent);
+        var during = new MemorySnapshot();
+
+        var diffDuring = MemorySnapshot.Diff(in before, in during);
+        Assert.IsTrue(diffDuring.HasLeaks);
+        Assert.AreEqual(1, diffDuring.AddedAllocations.Length);
+        Assert.AreEqual(0, diffDuring.FreedAllocations.Length);
+        Assert.AreEqual(512L, diffDuring.NetBytesDelta);
+        Assert.Contains("+1 allocations", diffDuring.FormatReport());
+
+        temp.Dispose();
+        var after = new MemorySnapshot();
+
+        var diffEnd = MemorySnapshot.Diff(in before, in after);
+        Assert.IsFalse(diffEnd.HasLeaks);
+        Assert.AreEqual(0, diffEnd.AddedAllocations.Length);
+        Assert.AreEqual(0, diffEnd.FreedAllocations.Length);
+        Assert.AreEqual(0L, diffEnd.NetBytesDelta);
+
+        var diffFreed = MemorySnapshot.Diff(in during, in after);
+        Assert.IsFalse(diffFreed.HasLeaks);
+        Assert.AreEqual(1, diffFreed.FreedAllocations.Length);
+        Assert.AreEqual(-512L, diffFreed.NetBytesDelta);
+
+        persistent.Dispose();
+    }
+
+    [TestMethod]
     public unsafe void OutOfOrderFrees_DoesNotThrow()
     {
         using (var diagnostic = new MemoryDiagnostic())

@@ -1,13 +1,41 @@
 using System.Collections;
+using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
 using System.Runtime.CompilerServices;
 
 namespace Misaki.HighPerformance.Collections;
 
+internal sealed class SlotMapDebugView<T>
+{
+    private readonly SlotMap<T> _slotMap;
+
+    public SlotMapDebugView(SlotMap<T> slotMap)
+    {
+        _slotMap = slotMap;
+    }
+
+    [DebuggerBrowsable(DebuggerBrowsableState.RootHidden)]
+    public T[] Items
+    {
+        get
+        {
+            var items = new T[_slotMap.Count];
+            var i = 0;
+            foreach (var item in _slotMap)
+            {
+                items[i++] = item;
+            }
+            return items;
+        }
+    }
+}
+
 /// <summary>
 /// A slot-based collection that stores values in reusable positions and validates access by generation.
 /// </summary>
 /// <typeparam name="T">Represents a type that can be stored in the slot map.</typeparam>
+[DebuggerDisplay("Count = {Count}, Capacity = {Capacity}")]
+[DebuggerTypeProxy(typeof(SlotMapDebugView<>))]
 public class SlotMap<T> : IEnumerable<T>
 {
     private struct Slot

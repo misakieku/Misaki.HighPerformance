@@ -22,6 +22,32 @@ public struct Plane
     public float4 normalAndDistance;
 
     /// <summary>
+    /// Get/set the normal vector of the plane.
+    /// </summary>
+    /// <remarks>
+    /// It is assumed that the normal is unit length.  If you set a new plane such that Ax + By + Cz + Dw = 0 but
+    /// (A, B, C) is not unit length, then you must normalize the plane by calling <see cref="Normalize(Plane)"/>.
+    /// </remarks>
+    public float3 Normal
+    {
+        get => normalAndDistance.xyz;
+        set => normalAndDistance.xyz = value;
+    }
+
+    /// <summary>
+    /// Get/set the distance of the plane from the origin.  May be a negative value.
+    /// </summary>
+    /// <remarks>
+    /// It is assumed that the normal is unit length.  If you set a new plane such that Ax + By + Cz + Dw = 0 but
+    /// (A, B, C) is not unit length, then you must normalize the plane by calling <see cref="Normalize(Plane)"/>.
+    /// </remarks>
+    public float Distance
+    {
+        readonly get => normalAndDistance.w;
+        set => normalAndDistance.w = value;
+    }
+
+    /// <summary>
     /// Constructs a Plane from arbitrary coefficients A, B, C, D of the plane equation Ax + By + Cz + Dw = 0.
     /// </summary>
     /// <remarks>
@@ -112,32 +138,6 @@ public struct Plane
     public static Plane CreateFromUnitNormalAndPointInPlane(float3 unitNormal, float3 pointInPlane)
     {
         return new Plane { normalAndDistance = new float4(unitNormal, -math.dot(unitNormal, pointInPlane)) };
-    }
-
-    /// <summary>
-    /// Get/set the normal vector of the plane.
-    /// </summary>
-    /// <remarks>
-    /// It is assumed that the normal is unit length.  If you set a new plane such that Ax + By + Cz + Dw = 0 but
-    /// (A, B, C) is not unit length, then you must normalize the plane by calling <see cref="Normalize(Plane)"/>.
-    /// </remarks>
-    public float3 Normal
-    {
-        get => normalAndDistance.xyz;
-        set => normalAndDistance.xyz = value;
-    }
-
-    /// <summary>
-    /// Get/set the distance of the plane from the origin.  May be a negative value.
-    /// </summary>
-    /// <remarks>
-    /// It is assumed that the normal is unit length.  If you set a new plane such that Ax + By + Cz + Dw = 0 but
-    /// (A, B, C) is not unit length, then you must normalize the plane by calling <see cref="Normalize(Plane)"/>.
-    /// </remarks>
-    public float Distance
-    {
-        readonly get => normalAndDistance.w;
-        set => normalAndDistance.w = value;
     }
 
     /// <summary>

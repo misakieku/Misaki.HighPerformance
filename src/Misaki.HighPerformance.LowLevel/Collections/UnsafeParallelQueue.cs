@@ -1,14 +1,31 @@
 using Misaki.HighPerformance.LowLevel.Buffer;
 using Misaki.HighPerformance.LowLevel.Utilities;
+using System.Diagnostics;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 
 namespace Misaki.HighPerformance.LowLevel.Collections;
 
+internal sealed class UnsafeParallelQueueDebugView<T>
+    where T : unmanaged
+{
+    private readonly UnsafeParallelQueue<T> _queue;
+
+    public UnsafeParallelQueueDebugView(UnsafeParallelQueue<T> queue)
+    {
+        _queue = queue;
+    }
+
+    [DebuggerBrowsable(DebuggerBrowsableState.RootHidden)]
+    public T[] Items => _queue.DebugToArray();
+}
+
 /// <summary>
 /// A dynamically resizing, parallel, lock-free queue using unmanaged chunks.
 /// Uses a very brief spin lock only during chunk allocation, alongside a lock-free segment cache.
 /// </summary>
+[DebuggerDisplay("Count = {Count}, IsCreated = {IsCreated}")]
+[DebuggerTypeProxy(typeof(UnsafeParallelQueueDebugView<>))]
 public unsafe struct UnsafeParallelQueue<T> : IDisposable
     where T : unmanaged
 {
@@ -155,6 +172,35 @@ public unsafe struct UnsafeParallelQueue<T> : IDisposable
 
             return count;
         }
+    }
+
+    internal readonly T[] DebugToArray()
+    {
+        if (!IsCreated)
+        {
+            return Array.Empty<T>();
+        }
+
+        var items = new List<T>();
+        var chunk = (ChunkHeader*)Volatile.Read(ref Unsafe.AsRef(in _head));
+        while (chunk != null)
+        {
+            var start = Math.Max(0, Volatile.Read(ref chunk->head));
+            var end = Math.Min(Volatile.Read(ref chunk->tail), chunk->capacity);
+            var slots = (ChunkSlot*)(chunk + 1);
+
+            for (var i = start; i < end; i++)
+            {
+                if (Volatile.Read(ref slots[i].state) == 1)
+                {
+                    items.Add(slots[i].value);
+                }
+            }
+
+            chunk = (ChunkHeader*)Volatile.Read(ref *(nint*)&chunk->next);
+        }
+
+        return items.ToArray();
     }
 
     /// <summary>

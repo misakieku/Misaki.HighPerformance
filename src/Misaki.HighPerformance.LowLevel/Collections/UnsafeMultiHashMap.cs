@@ -1,11 +1,46 @@
 using Misaki.HighPerformance.LowLevel.Buffer;
 using Misaki.HighPerformance.LowLevel.Collections.Contracts;
 using Misaki.HighPerformance.LowLevel.Utilities;
+using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
 using System.Runtime.CompilerServices;
 
 namespace Misaki.HighPerformance.LowLevel.Collections;
 
+internal sealed class UnsafeMultiHashMapDebugView<TKey, TValue>
+    where TKey : unmanaged, IEquatable<TKey>
+    where TValue : unmanaged
+{
+    private readonly UnsafeMultiHashMap<TKey, TValue> _hashMap;
+
+    public UnsafeMultiHashMapDebugView(UnsafeMultiHashMap<TKey, TValue> hashMap)
+    {
+        _hashMap = hashMap;
+    }
+
+    [DebuggerBrowsable(DebuggerBrowsableState.RootHidden)]
+    public KeyValueRefPair<TKey, TValue>[] Items
+    {
+        get
+        {
+            if (!_hashMap.IsCreated)
+            {
+                return Array.Empty<KeyValueRefPair<TKey, TValue>>();
+            }
+
+            var items = new KeyValueRefPair<TKey, TValue>[_hashMap.Count];
+            var index = 0;
+            foreach (var item in _hashMap)
+            {
+                items[index++] = item;
+            }
+
+            return items;
+        }
+    }
+}
+
+[DebuggerTypeProxy(typeof(UnsafeMultiHashMapDebugView<,>))]
 public unsafe struct UnsafeMultiHashMap<TKey, TValue> : IUnsafeHashCollection<KeyValuePair<TKey, TValue>>
     where TKey : unmanaged, IEquatable<TKey>
     where TValue : unmanaged
