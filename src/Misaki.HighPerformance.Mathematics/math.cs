@@ -2591,7 +2591,7 @@ public static partial class math
     public static float2 normalizesafe(float2 x, float2 defaultvalue = new float2())
     {
         var len = dot(x, x);
-        return select(defaultvalue, x * rsqrt(len), len > FLT_MIN_NORMAL);
+        return select(x * rsqrt(len), defaultvalue, len > FLT_MIN_NORMAL);
     }
 
     /// <summary>
@@ -2605,7 +2605,7 @@ public static partial class math
     public static float3 normalizesafe(float3 x, float3 defaultvalue = new float3())
     {
         var len = dot(x, x);
-        return select(defaultvalue, x * rsqrt(len), len > FLT_MIN_NORMAL);
+        return select(x * rsqrt(len), defaultvalue, len > FLT_MIN_NORMAL);
     }
 
     /// <summary>
