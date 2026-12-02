@@ -143,7 +143,7 @@ public readonly struct MemoryHandle : IDisposable, IEquatable<MemoryHandle>
 /// </summary>
 public readonly unsafe struct AllocationHandle
 {
-    public unsafe struct Allocator
+    public struct Allocator
     {
         public void* state;
         public AllocFunc alloc;
@@ -183,11 +183,15 @@ public readonly unsafe struct AllocationHandle
 #if MHP_ENABLE_PROFILING
     public bool IsPersistentMemoryAllocator
     {
-        get; set;
+        get;
     }
 #endif
 
-    public AllocationHandle(Allocator* pAllocator)
+    public AllocationHandle(Allocator* pAllocator
+#if MHP_ENABLE_PROFILING
+        , bool isPersistentMemoryAllocator = true
+#endif
+        )
     {
         Debug.Assert(pAllocator != null);
         Debug.Assert(pAllocator->alloc != null);
@@ -195,6 +199,9 @@ public readonly unsafe struct AllocationHandle
         Debug.Assert(pAllocator->free != null);
 
         _pAllocator = pAllocator;
+#if MHP_ENABLE_PROFILING
+        IsPersistentMemoryAllocator = isPersistentMemoryAllocator;
+#endif
     }
 
     /// <summary>
@@ -209,11 +216,11 @@ public readonly unsafe struct AllocationHandle
     {
         Debug.Assert(_pAllocator != null);
 #if MHP_ENABLE_PROFILING
-        Interlocked.Add(ref s_totalAllocatedMemory, (long)size);
-        t_threadLocalAllocatedMemory += size;
+        Interlocked.Add(ref AllocationManager.s_totalAllocatedMemory, (long)size);
+        AllocationManager.t_threadLocalAllocatedMemory += size;
         if (IsPersistentMemoryAllocator)
         {
-            t_threadLocalAllocatedPersistentMemory += size;
+            AllocationManager.t_threadLocalAllocatedPersistentMemory += size;
         }
 #endif
         return _pAllocator->alloc(_pAllocator->state, size, alignment, option);

@@ -97,67 +97,6 @@ public struct AllocationManagerDesc
 /// </summary>
 public static unsafe class AllocationManager
 {
-    // TODO: Lock-free implementation
-    internal struct TLSFAllocator : IDisposable, IAllocator
-    {
-        private static readonly Lock s_lock = new Lock();
-
-        private TLSF _tlsf;
-        private AllocationHandle.Allocator _allocator;
-        private AllocationHandle _handle;
-
-        public readonly AllocationHandle Handle => _handle;
-
-        public void Init(nuint alignment, nuint initialChunkSize)
-        {
-            _tlsf = new TLSF(alignment, initialChunkSize);
-            _allocator = new AllocationHandle.Allocator
-            {
-                state = Unsafe.AsPointer(in _tlsf),
-                alloc = &Allocate,
-                realloc = &Reallocate,
-                free = &Free
-            };
-
-            _handle = new AllocationHandle((AllocationHandle.Allocator*)Unsafe.AsPointer(in _allocator));
-        }
-
-        private static void* Allocate(void* state, nuint size, nuint alignment, AllocationOption allocationOption)
-        {
-            var allocator = (TLSF*)state;
-
-            lock (s_lock)
-            {
-                return allocator->Allocate(size, alignment, allocationOption);
-            }
-        }
-
-        private static void* Reallocate(void* state, void* ptr, nuint oldSize, nuint newSize, nuint alignment, AllocationOption allocationOption)
-        {
-            var allocator = (TLSF*)state;
-
-            lock (s_lock)
-            {
-                return allocator->Reallocate(ptr, oldSize, newSize, alignment, allocationOption);
-            }
-        }
-
-        private static void Free(void* state, void* ptr)
-        {
-            var allocator = (TLSF*)state;
-
-            lock (s_lock)
-            {
-                allocator->Free(ptr);
-            }
-        }
-
-        public void Dispose()
-        {
-            _tlsf.Dispose();
-        }
-    }
-
     private class ThreadLocalStackPool
     {
         public MemoryPool<VirtualStack, VirtualStack.CreationOptions> pool;

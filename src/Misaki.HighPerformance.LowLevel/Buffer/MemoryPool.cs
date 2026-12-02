@@ -43,7 +43,12 @@ public unsafe struct MemoryPool<TAllocator, TOpts> : IDisposable
             free = &Free
         };
 
-        _allocationHandle = new AllocationHandle(_pHandleAllocator);
+        _allocationHandle = new AllocationHandle(_pHandleAllocator
+#if MHP_ENABLE_PROFILING
+            , Allocator.IsPersistentMemoryAllocator
+#endif
+            );
+
     }
 
     private static void* Allocate(void* pAllocator, nuint size, nuint alignment, AllocationOption allocationOption)
