@@ -53,6 +53,8 @@ public unsafe partial struct Stack : IMemoryAllocator<Stack, Stack.CreationOptio
     public readonly nuint Size => _size;
     public readonly nuint Offset => _offset;
 
+    public readonly bool IsPersistentMemoryAllocator => false;
+
     /// <summary>
     /// Initializes a new instance of the StackAllocator class with a buffer of the specified size.
     /// </summary>

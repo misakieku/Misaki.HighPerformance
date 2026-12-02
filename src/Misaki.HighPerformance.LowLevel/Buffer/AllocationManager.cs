@@ -1,10 +1,8 @@
 #if MHP_ENABLE_SAFETY_CHECKS
 using Misaki.HighPerformance.Collections;
 #endif
-using Misaki.HighPerformance.LowLevel.Utilities;
 using System.Diagnostics;
 using System.Runtime.CompilerServices;
-using System.Runtime.InteropServices;
 
 namespace Misaki.HighPerformance.LowLevel.Buffer;
 
@@ -99,66 +97,6 @@ public struct AllocationManagerDesc
 /// </summary>
 public static unsafe class AllocationManager
 {
-    internal struct HeapAllocator : IAllocator
-    {
-        private AllocationHandle.Allocator _allocator;
-        private AllocationHandle _handle;
-
-        public readonly AllocationHandle Handle => _handle;
-
-        public void Init()
-        {
-            _allocator = new AllocationHandle.Allocator
-            {
-                state = null,
-                alloc = &Allocate,
-                realloc = &Reallocate,
-                free = &Free
-            };
-
-            _handle = new AllocationHandle((AllocationHandle.Allocator*)Unsafe.AsPointer(in _allocator));
-        }
-
-        private static void* Allocate(void* _, nuint size, nuint alignment, AllocationOption allocationOption)
-        {
-            var ptr = MemoryUtility.AlignedAlloc(size, alignment);
-            if (ptr == null)
-            {
-                return null;
-            }
-
-            if (allocationOption.HasOption(AllocationOption.Clear))
-            {
-                MemoryUtility.MemClear(ptr, size);
-            }
-
-            return ptr;
-        }
-
-        private static void* Reallocate(void* _, void* ptr, nuint oldSize, nuint newSize, nuint alignment, AllocationOption allocationOption)
-        {
-            var newPtr = MemoryUtility.AlignedRealloc(ptr, newSize, alignment);
-            if (newPtr == null)
-            {
-                return null;
-            }
-
-            if (allocationOption.HasOption(AllocationOption.Clear) && newSize > oldSize)
-            {
-                var offset = (byte*)newPtr + oldSize;
-                var clearSize = newSize - oldSize;
-                MemoryUtility.MemClear(offset, clearSize);
-            }
-
-            return newPtr;
-        }
-
-        private static void Free(void* _, void* ptr)
-        {
-            MemoryUtility.AlignedFree(ptr);
-        }
-    }
-
     // TODO: Lock-free implementation
     internal struct TLSFAllocator : IDisposable, IAllocator
     {
@@ -240,8 +178,8 @@ public static unsafe class AllocationManager
 
     internal static MemoryPool<VirtualArena, VirtualArena.CreationOptions> s_arenaAllocator;
     internal static MemoryPool<FreeList, FreeList.CreationOptions> s_freeListAllocator;
-    internal static HeapAllocator* s_pHeapAllocator;
-    internal static TLSFAllocator* s_pTLSFAllocator;
+    internal static MemoryPool<HeapAllocator, HeapAllocator.CreationOptions> s_heapAllocator;
+    internal static MemoryPool<ConcurrentTLSFAllocator, ConcurrentTLSFAllocator.CreationOptions> s_tlsfAllocator;
 
     [ThreadStatic]
     private static ThreadLocalStackPool? t_stackAllocator;
@@ -253,6 +191,8 @@ public static unsafe class AllocationManager
     internal static long s_totalAllocatedMemory;
     [ThreadStatic]
     internal static nuint t_threadLocalAllocatedMemory;
+    [ThreadStatic]
+    internal static nuint t_threadLocalAllocatedPersistentMemory;
 #endif
 
     /// <summary>
@@ -278,9 +218,19 @@ public static unsafe class AllocationManager
     /// <summary>
     /// Gets the total allocated memory for the current thread. Always returns 0 if MHP_ENABLE_PROFILING is disabled.
     /// </summary>
-    public static nuint TotalAllocatedMemoryForCurrentThread =>
+    public static nuint ThreadLocalTotalAllocatedMemory =>
 #if MHP_ENABLE_PROFILING
         t_threadLocalAllocatedMemory;
+#else
+        0;
+#endif
+
+    /// <summary>
+    /// Gets the total allocated persistent memory for the current thread. Always returns 0 if MHP_ENABLE_PROFILING is disabled.
+    /// </summary>
+    public static nuint ThreadLocalTotalAllocatedPersistentMemory =>
+#if MHP_ENABLE_PROFILING
+        t_threadLocalAllocatedPersistentMemory;
 #else
         0;
 #endif
@@ -336,11 +286,13 @@ public static unsafe class AllocationManager
             chunkSize = desc.FreeListChunkSize
         });
 
-        s_pHeapAllocator = (HeapAllocator*)NativeMemory.Alloc((nuint)sizeof(HeapAllocator));
-        s_pHeapAllocator->Init();
+        s_heapAllocator = new MemoryPool<HeapAllocator, HeapAllocator.CreationOptions>(new HeapAllocator.CreationOptions());
 
-        s_pTLSFAllocator = (TLSFAllocator*)NativeMemory.Alloc((nuint)sizeof(TLSFAllocator));
-        s_pTLSFAllocator->Init(desc.TLSFAlignment, desc.TLSFInitialChunkSize);
+        s_tlsfAllocator = new MemoryPool<ConcurrentTLSFAllocator, ConcurrentTLSFAllocator.CreationOptions>(new ConcurrentTLSFAllocator.CreationOptions
+        {
+            alignment = desc.TLSFAlignment,
+            initialChunkSize = desc.TLSFInitialChunkSize
+        });
 
         s_threadLocalStackSize = desc.StackCapacity;
 
@@ -383,10 +335,6 @@ public static unsafe class AllocationManager
     public static MemoryHandle AddAllocation(void* ptr, nuint size)
     {
         Debug.Assert(s_initialized, "AllocationManager is not initialized.");
-#if MHP_ENABLE_PROFILING
-        Interlocked.Add(ref s_totalAllocatedMemory, (long)size);
-        t_threadLocalAllocatedMemory += size;
-#endif
 #if MHP_ENABLE_SAFETY_CHECKS
         var threadLocalIndex = MemoryDiagnostic.ReserveLocalAllocation();
 
@@ -565,18 +513,7 @@ public static unsafe class AllocationManager
 
         s_arenaAllocator.Dispose();
         s_freeListAllocator.Dispose();
-
-        if (s_pHeapAllocator != null)
-        {
-            NativeMemory.Free(s_pHeapAllocator);
-            s_pHeapAllocator = null;
-        }
-
-        if (s_pTLSFAllocator != null)
-        {
-            s_pTLSFAllocator->Dispose();
-            NativeMemory.Free(s_pTLSFAllocator);
-            s_pTLSFAllocator = null;
-        }
+        s_heapAllocator.Dispose();
+        s_tlsfAllocator.Dispose();
     }
 }

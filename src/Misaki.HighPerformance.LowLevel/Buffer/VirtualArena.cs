@@ -32,6 +32,8 @@ public unsafe struct VirtualArena : IMemoryAllocator<VirtualArena, VirtualArena.
     public readonly nuint Committed => _committedSize;
     public readonly nuint Allocated => _allocatedOffset;
 
+    public readonly bool IsPersistentMemoryAllocator => false;
+
     public VirtualArena(nuint reserveCapacity)
     {
         _reserveCapacity = (reserveCapacity + _PAGE_SIZE - 1) & ~(_PAGE_SIZE - 1);

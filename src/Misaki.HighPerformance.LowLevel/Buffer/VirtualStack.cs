@@ -52,6 +52,8 @@ public unsafe struct VirtualStack : IMemoryAllocator<VirtualStack, VirtualStack.
     public readonly nuint Committed => _committedSize;
     public readonly nuint Allocated => _allocatedOffset;
 
+    public readonly bool IsPersistentMemoryAllocator => false;
+
     public VirtualStack(nuint reserveCapacity)
     {
         _reserveCapacity = (reserveCapacity + _PAGE_SIZE - 1) & ~(_PAGE_SIZE - 1);

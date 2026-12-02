@@ -104,6 +104,8 @@ public unsafe struct TLSF : IMemoryAllocator<TLSF, TLSF.CreationOptions>
     private readonly nuint _alignment;
     private readonly nuint _chunkSize;
 
+    public readonly bool IsPersistentMemoryAllocator => true;
+
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static TLSF Create(in CreationOptions opts)
     {
@@ -629,5 +631,90 @@ public unsafe struct TLSF : IMemoryAllocator<TLSF, TLSF.CreationOptions>
         _flBitmap = 0;
         _slBitmaps = null;
         _blocks = null;
+    }
+}
+
+public unsafe struct ConcurrentTLSFAllocator : IMemoryAllocator<ConcurrentTLSFAllocator, ConcurrentTLSFAllocator.CreationOptions>
+{
+    public struct CreationOptions
+    {
+        public nuint alignment;
+        public nuint initialChunkSize;
+    }
+
+    private TLSF _tlsf;
+    private SpinLock _lock;
+
+    public readonly bool IsPersistentMemoryAllocator => true;
+
+    public static ConcurrentTLSFAllocator Create(in CreationOptions opts)
+    {
+        return new ConcurrentTLSFAllocator
+        {
+            _tlsf = TLSF.Create(new TLSF.CreationOptions
+            {
+                alignment = opts.alignment,
+                initialChunkSize = opts.initialChunkSize
+            })
+        };
+    }
+
+    public void* Allocate(nuint size, nuint alignment, AllocationOption option = AllocationOption.None)
+    {
+        var token = false;
+        _lock.Enter(ref token);
+
+        try
+        {
+            return _tlsf.Allocate(size, alignment, option);
+        }
+        finally
+        {
+            if (token)
+            {
+                _lock.Exit();
+            }
+        }
+    }
+
+    public void* Reallocate(void* ptr, nuint oldSize, nuint newSize, nuint alignment, AllocationOption allocationOption = AllocationOption.None)
+    {
+        var token = false;
+        _lock.Enter(ref token);
+
+        try
+        {
+            return _tlsf.Reallocate(ptr, oldSize, newSize, alignment, allocationOption);
+        }
+        finally
+        {
+            if (token)
+            {
+                _lock.Exit();
+            }
+        }
+    }
+
+    public void Free(void* ptr)
+    {
+        var token = false;
+        _lock.Enter(ref token);
+
+        try
+        {
+            _tlsf.Free(ptr);
+        }
+        finally
+        {
+            if (token)
+            {
+                _lock.Exit();
+            }
+        }
+    }
+
+    public void Dispose()
+    {
+        _tlsf.Dispose();
     }
 }

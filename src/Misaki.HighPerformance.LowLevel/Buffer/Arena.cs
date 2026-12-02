@@ -30,6 +30,7 @@ public unsafe struct Arena : IMemoryAllocator<Arena, Arena.CreationOptions>
     public readonly byte* Buffer => _buffer;
     public readonly nuint Size => _size;
     public readonly nuint Offset => _offset;
+    public readonly bool IsPersistentMemoryAllocator => false;
 
     public Arena(nuint size)
     {

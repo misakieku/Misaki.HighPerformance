@@ -40,7 +40,7 @@ public readonly struct MemorySnapshotDiff
 #if MHP_ENABLE_SAFETY_CHECKS
         foreach (var info in AddedAllocations)
         {
-            sb.AppendLine($"  [Added] Address=0x{(nint)info.Address:X}, Size={info.Size} bytes, ThreadIndex={info.ThreadLocalIndex}");
+            sb.AppendLine($"  [Added] Address=0x{info.Address:X}, Size={info.Size} bytes, ThreadIndex={info.ThreadLocalIndex}");
 #if MHP_ENABLE_STACKTRACE
             if (info.StackTrace != null)
             {
@@ -66,6 +66,8 @@ public readonly struct MemorySnapshot
 {
 #if MHP_ENABLE_SAFETY_CHECKS
     private readonly AllocationInfo[] _allocations;
+#endif
+#if MHP_ENABLE_PROFILING
     private readonly nuint _totalAllocatedMemory;
 #endif
 
@@ -77,7 +79,7 @@ public readonly struct MemorySnapshot
 #endif
 
     public nuint TotalAllocatedMemory =>
-#if MHP_ENABLE_SAFETY_CHECKS
+#if MHP_ENABLE_PROFILING
         _totalAllocatedMemory;
 #else
         0;
@@ -87,7 +89,9 @@ public readonly struct MemorySnapshot
     {
 #if MHP_ENABLE_SAFETY_CHECKS
         _allocations = AllocationManager.s_allocations.ToArray();
-        _totalAllocatedMemory = (nuint)AllocationManager.s_totalAllocatedMemory;
+#endif
+#if MHP_ENABLE_PROFILING
+        _totalAllocatedMemory = AllocationManager.TotalAllocatedMemory;
 #endif
     }
 
@@ -152,8 +156,16 @@ public readonly struct MemorySnapshot
             }
         }
 
+#if MHP_ENABLE_PROFILING
         var netDelta = unchecked((long)after._totalAllocatedMemory - (long)before._totalAllocatedMemory);
+#else
+        var netDelta = 0L;
+#endif
         return new MemorySnapshotDiff(added.ToArray(), freed.ToArray(), netDelta);
+
+#elif MHP_ENABLE_PROFILING
+        var netDelta = unchecked((long)after._totalAllocatedMemory - (long)before._totalAllocatedMemory);
+        return new MemorySnapshotDiff(Array.Empty<AllocationInfo>(), Array.Empty<AllocationInfo>(), netDelta);
 #else
         return new MemorySnapshotDiff(Array.Empty<AllocationInfo>(), Array.Empty<AllocationInfo>(), 0);
 #endif

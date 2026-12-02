@@ -37,6 +37,8 @@ public unsafe struct DynamicArena : IMemoryAllocator<DynamicArena, DynamicArena.
     [FieldOffset(24)]
     private volatile int _nodeCreationLock;
 
+    public readonly bool IsPersistentMemoryAllocator => false;
+
     /// <summary>
     /// Initializes a new instance of DynamicArena with the specified initial size.
     /// </summary>

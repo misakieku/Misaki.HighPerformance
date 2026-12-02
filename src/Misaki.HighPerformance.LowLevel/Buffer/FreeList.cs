@@ -177,6 +177,8 @@ public unsafe struct FreeList : IMemoryAllocator<FreeList, FreeList.CreationOpti
     /// </summary>
     public readonly nuint ChunkSize => _chunkSize;
 
+    public readonly bool IsPersistentMemoryAllocator => true;
+
     /// <summary>
     /// Initializes a new variable-size FreeList allocator with the specified parameters.
     /// </summary>

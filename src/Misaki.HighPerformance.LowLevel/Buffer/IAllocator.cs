@@ -169,16 +169,23 @@ public readonly unsafe struct AllocationHandle
     /// <summary>
     /// Allocator for persistent allocations using a free list. Allocations are not automatically released after use, but can be reused to reduce fragmentation, system call and improve performance.
     /// </summary>
-    public static AllocationHandle Persistent => AllocationManager.s_pHeapAllocator->Handle;
+    public static AllocationHandle Persistent => AllocationManager.s_heapAllocator.AllocationHandle;
 
     /// <summary>
     /// Allocator for persistent allocations using a Two-Level Segregated Fit (TLSF) algorithm. Allocations are not automatically released after use, but can be reused to reduce fragmentation, system call and improve performance.
     /// </summary>
-    public static AllocationHandle TLSF => AllocationManager.s_pTLSFAllocator->Handle;
+    public static AllocationHandle TLSF => AllocationManager.s_tlsfAllocator.AllocationHandle;
 
     private readonly Allocator* _pAllocator;
 
     public bool IsValid => _pAllocator != null;
+
+#if MHP_ENABLE_PROFILING
+    public bool IsPersistentMemoryAllocator
+    {
+        get; set;
+    }
+#endif
 
     public AllocationHandle(Allocator* pAllocator)
     {
@@ -201,6 +208,14 @@ public readonly unsafe struct AllocationHandle
     public void* Alloc(nuint size, nuint alignment, AllocationOption option = AllocationOption.None)
     {
         Debug.Assert(_pAllocator != null);
+#if MHP_ENABLE_PROFILING
+        Interlocked.Add(ref s_totalAllocatedMemory, (long)size);
+        t_threadLocalAllocatedMemory += size;
+        if (IsPersistentMemoryAllocator)
+        {
+            t_threadLocalAllocatedPersistentMemory += size;
+        }
+#endif
         return _pAllocator->alloc(_pAllocator->state, size, alignment, option);
     }
 
@@ -249,6 +264,14 @@ public interface IAllocator
 public unsafe interface IMemoryAllocator<TSelf, TOpts> : IDisposable
     where TSelf : unmanaged, IMemoryAllocator<TSelf, TOpts>
 {
+    /// <summary>
+    /// Gets a value indicating whether the allocator allocate memory from persistent memory.
+    /// </summary>
+    bool IsPersistentMemoryAllocator
+    {
+        get;
+    }
+
     /// <summary>
     /// Creates a new instance of the allocator with the specified options.
     /// </summary>
