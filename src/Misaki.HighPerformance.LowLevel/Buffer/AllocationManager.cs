@@ -248,7 +248,11 @@ public static unsafe class AllocationManager
 
 #if MHP_ENABLE_SAFETY_CHECKS
     internal static ConcurrentSlotMap<AllocationInfo> s_allocations = null!;
+#endif
+#if MHP_ENABLE_PROFILING
     internal static long s_totalAllocatedMemory;
+    [ThreadStatic]
+    internal static nuint t_threadLocalAllocatedMemory;
 #endif
 
     /// <summary>
@@ -261,9 +265,22 @@ public static unsafe class AllocationManager
         0;
 #endif
 
+    /// <summary>
+    /// Gets the total allocated memory across all threads. Always returns 0 if MHP_ENABLE_PROFILING is disabled.
+    /// </summary>
     public static nuint TotalAllocatedMemory =>
-#if MHP_ENABLE_SAFETY_CHECKS
+#if MHP_ENABLE_PROFILING
         (nuint)s_totalAllocatedMemory;
+#else
+        0;
+#endif
+
+    /// <summary>
+    /// Gets the total allocated memory for the current thread. Always returns 0 if MHP_ENABLE_PROFILING is disabled.
+    /// </summary>
+    public static nuint TotalAllocatedMemoryForCurrentThread =>
+#if MHP_ENABLE_PROFILING
+        t_threadLocalAllocatedMemory;
 #else
         0;
 #endif
@@ -365,9 +382,12 @@ public static unsafe class AllocationManager
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static MemoryHandle AddAllocation(void* ptr, nuint size)
     {
-#if MHP_ENABLE_SAFETY_CHECKS
         Debug.Assert(s_initialized, "AllocationManager is not initialized.");
-
+#if MHP_ENABLE_PROFILING
+        Interlocked.Add(ref s_totalAllocatedMemory, (long)size);
+        t_threadLocalAllocatedMemory += size;
+#endif
+#if MHP_ENABLE_SAFETY_CHECKS
         var threadLocalIndex = MemoryDiagnostic.ReserveLocalAllocation();
 
         var info = new AllocationInfo
@@ -379,8 +399,6 @@ public static unsafe class AllocationManager
             StackTrace = new StackTrace(1, true)
 #endif
         };
-
-        Interlocked.Add(ref s_totalAllocatedMemory, (long)size);
 
         var id = s_allocations.Add(info, out var generation);
         var handle = new MemoryHandle(id, generation);
@@ -406,7 +424,6 @@ public static unsafe class AllocationManager
         if (newPtr == null)
         {
             s_allocations.Remove(handle.ID, handle.Generation, out var info);
-            Interlocked.Add(ref s_totalAllocatedMemory, -(long)info.Size);
         }
         else
         {
@@ -414,7 +431,6 @@ public static unsafe class AllocationManager
             if (s_allocations.TryGetElement(handle.ID, handle.Generation, out var oldInfo))
             {
                 var diff = (long)newSize - (long)oldInfo.Size;
-                Interlocked.Add(ref s_totalAllocatedMemory, diff);
 
                 var newInfo = oldInfo with
                 {
@@ -441,7 +457,7 @@ public static unsafe class AllocationManager
     {
 #if MHP_ENABLE_SAFETY_CHECKS
         Debug.Assert(s_initialized, "AllocationManager is not initialized.");
-        
+
         if (handle.IsMagicHandle)
         {
             return true;
@@ -449,7 +465,6 @@ public static unsafe class AllocationManager
 
         if (s_allocations.Remove(handle.ID, handle.Generation, out var info))
         {
-            Interlocked.Add(ref s_totalAllocatedMemory, -(long)info.Size);
             MemoryDiagnostic.RemoveLocalAllocation(info.ThreadLocalIndex);
             return true;
         }
@@ -474,7 +489,7 @@ public static unsafe class AllocationManager
     {
 #if MHP_ENABLE_SAFETY_CHECKS
         Debug.Assert(s_initialized, "AllocationManager is not initialized.");
-        
+
         if (handle.IsMagicHandle)
         {
             info = default;
@@ -502,7 +517,7 @@ public static unsafe class AllocationManager
     {
 #if MHP_ENABLE_SAFETY_CHECKS
         Debug.Assert(s_initialized, "AllocationManager is not initialized.");
-        
+
         if (handle.IsMagicHandle)
         {
             return true;
@@ -511,6 +526,21 @@ public static unsafe class AllocationManager
         return s_allocations.Contains(handle.ID, handle.Generation);
 #else
         return false;
+#endif
+    }
+
+    /// <summary>
+    /// Retrieves all currently tracked memory allocations.
+    /// </summary>
+    /// <returns>An array of all currently tracked memory allocations, or null if debug layer is disabled.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static AllocationInfo[]? GetAllAllocations()
+    {
+#if MHP_ENABLE_SAFETY_CHECKS
+        Debug.Assert(s_initialized, "AllocationManager is not initialized.");
+        return s_allocations.ToArray();
+#else
+        return null;
 #endif
     }
 
