@@ -144,10 +144,11 @@ internal unsafe struct JobInfo
 
     public int firstDependentEdgeIndex; // Index of the first dependent edge in the global edge list, -1 if no dependents
     public int firstUpstreamEdgeIndex; // Index of the first upstream dependency edge in the global edge list, -1 if no dependencies
-    public int state;
+    public long state; // [63..32: generation | 31..16: RC | 15..0: JobState]
 
     public int dependencyCount; // Numbers of jobs that this job depends on, when it reaches 0, the job can be executed
     public JobHandle parentJob; // Handle of parent job if this is an attached child job
+    public int activeParallelSlotPlusOne; // 1-based slot index in JobScheduler._activeParallelJobs, 0 if unregistered
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public readonly DependentIterator GetDependentIterator(ReadOnlySpan<JobEdge> edgePool)
@@ -164,16 +165,18 @@ internal struct JobEdge
 
 internal static class JobUtility
 {
-    // Lock-Free constants: State mask (low 16 bits) and RC unit (1 << 16)
-    public const int STATE_MASK = 0xFFFF;
-    public const int RC_ONE = 0x10000;
+    // Lock-Free constants: State mask (bits 0..15), RC (bits 16..31), Generation (bits 32..63)
+    public const long STATE_MASK = 0xFFFFL;
+    public const long RC_ONE = 0x10000L;
+    public const long RC_MASK = 0xFFFF_0000L;
     public const int RC_SHIFT = 16;
+    public const int GEN_SHIFT = 32;
 
-    public const int JOBSTATE_INVALID = (int)JobState.Invalid & STATE_MASK;
-    public const int JOBSTATE_CREATED = (int)JobState.Created & STATE_MASK;
-    public const int JOBSTATE_SCHEDULED = (int)JobState.Scheduled & STATE_MASK;
-    public const int JOBSTATE_RUNNING = (int)JobState.Running & STATE_MASK;
-    public const int JOBSTATE_COMPLETED = (int)JobState.Completed & STATE_MASK;
+    public const long JOBSTATE_INVALID = (int)JobState.Invalid & STATE_MASK;
+    public const long JOBSTATE_CREATED = (int)JobState.Created & STATE_MASK;
+    public const long JOBSTATE_SCHEDULED = (int)JobState.Scheduled & STATE_MASK;
+    public const long JOBSTATE_RUNNING = (int)JobState.Running & STATE_MASK;
+    public const long JOBSTATE_COMPLETED = (int)JobState.Completed & STATE_MASK;
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static JobState ReadState(ref JobInfo jobInfo)
@@ -186,38 +189,44 @@ internal static class JobUtility
     public static int ReadStateValue(ref JobInfo jobInfo)
     {
         var stateVal = Volatile.Read(ref jobInfo.state);
-        return stateVal & STATE_MASK;
+        return (int)(stateVal & STATE_MASK);
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static int GetStateValue(JobState state)
     {
-        return (int)state & STATE_MASK;
+        return (int)state & (int)STATE_MASK;
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static JobState GetState(int value)
+    public static JobState GetState(long value)
     {
         return (JobState)(value & STATE_MASK);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static int GetGeneration(long stateValue)
+    {
+        return (int)(stateValue >> GEN_SHIFT);
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static int ReadRefCount(ref JobInfo jobInfo)
     {
         var stateVal = Volatile.Read(ref jobInfo.state);
-        return stateVal >> RC_SHIFT;
+        return (int)((stateVal & RC_MASK) >> RC_SHIFT);
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static int GetRefCount(int stateValue)
+    public static int GetRefCount(long stateValue)
     {
-        return stateValue >> RC_SHIFT;
+        return (int)((stateValue & RC_MASK) >> RC_SHIFT);
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static int ReleaseRC(ref int jobState)
+    public static int ReleaseRC(ref long jobState)
     {
-        return (Interlocked.Add(ref jobState, -RC_ONE) & ~STATE_MASK) >> RC_SHIFT;
+        return (int)((Interlocked.Add(ref jobState, -RC_ONE) & RC_MASK) >> RC_SHIFT);
     }
 
     public static unsafe bool TryExecuteJob(JobScheduler jobScheduler, JobHandle handle, int callerThreadIndex)
@@ -241,6 +250,11 @@ internal static class JobUtility
             }
 
             var stateVal = Volatile.Read(ref jobInfo.state);
+            if (GetGeneration(stateVal) != handle.Generation)
+            {
+                return false;
+            }
+
             var state = GetState(stateVal);
 
             // We can't execute it if it's not ready or already done
@@ -277,7 +291,10 @@ internal static class JobUtility
                 jobScheduler.GetJobInfoReference(handle, out currentExist);
                 if (!currentExist)
                 {
-                    ReleaseRC(ref jobInfo.state);
+                    if (ReleaseRC(ref jobInfo.state) == 0)
+                    {
+                        jobScheduler.MarkJobComplete(handle);
+                    }
                     return false;
                 }
 

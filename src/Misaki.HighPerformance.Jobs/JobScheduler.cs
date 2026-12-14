@@ -129,13 +129,18 @@ internal sealed class WaitAnyItem : IThreadPoolWorkItem
 /// </summary>
 public sealed unsafe partial class JobScheduler : IDisposable
 {
+    private const int _ACTIVE_PARALLEL_CAPACITY = 64;
+
     private readonly ConcurrentSlotMap<JobInfo> _jobInfoPool;
     private readonly ConcurrentQueue<JobHandle>[] _jobQueues;
     private readonly WorkerThread[] _workerThreads;
+    private readonly long[] _activeParallelJobs;
 
     private readonly JobEdge[] _jobEdges;
     private int _watermark;
     private long _freeListHead;
+    private int _activeParallelCount;
+    private int _sleepingWorkerCount;
 
     private readonly SemaphoreSlim _workSignal;
     private readonly CancellationTokenSource _cts;
@@ -179,6 +184,7 @@ public sealed unsafe partial class JobScheduler : IDisposable
 
         _jobInfoPool = new ConcurrentSlotMap<JobInfo>(128);
         _jobQueues = new ConcurrentQueue<JobHandle>[3];
+        _activeParallelJobs = new long[_ACTIVE_PARALLEL_CAPACITY];
 
         for (var i = 0; i < 3; i++)
         {
@@ -212,6 +218,58 @@ public sealed unsafe partial class JobScheduler : IDisposable
         }
     }
 
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static long PackHandle(JobHandle handle) => ((long)handle.Generation << 32) | (uint)handle.ID;
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static JobHandle UnpackHandle(long packed) => new JobHandle((int)(uint)packed, (int)(packed >> 32));
+
+    private int TryRegisterActiveParallelJob(JobHandle handle)
+    {
+        var packed = PackHandle(handle);
+        var start = handle.ID & (_ACTIVE_PARALLEL_CAPACITY - 1);
+
+        for (var i = 0; i < _ACTIVE_PARALLEL_CAPACITY; i++)
+        {
+            var slot = (start + i) & (_ACTIVE_PARALLEL_CAPACITY - 1);
+            if (Volatile.Read(ref _activeParallelJobs[slot]) == 0 && Interlocked.CompareExchange(ref _activeParallelJobs[slot], packed, 0) == 0)
+            {
+                Interlocked.Increment(ref _activeParallelCount);
+                return slot + 1;
+            }
+        }
+
+        return 0;
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private void UnregisterActiveParallelJob(int slotPlusOne)
+    {
+        if (slotPlusOne > 0)
+        {
+            Volatile.Write(ref _activeParallelJobs[slotPlusOne - 1], 0);
+            Interlocked.Decrement(ref _activeParallelCount);
+        }
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private void NotifySleepingWorkers(int neededCount)
+    {
+        Interlocked.MemoryBarrier();
+        var sleeping = Volatile.Read(ref _sleepingWorkerCount);
+        while (sleeping > 0)
+        {
+            var toWake = Math.Min(neededCount, sleeping);
+            if (Interlocked.CompareExchange(ref _sleepingWorkerCount, sleeping - toWake, sleeping) == sleeping)
+            {
+                _workSignal.Release(toWake);
+                return;
+            }
+
+            sleeping = Volatile.Read(ref _sleepingWorkerCount);
+        }
+    }
+
     private void EnqueueJobIfReady(JobHandle handle, bool preferLocal)
     {
         ref var jobInfo = ref _jobInfoPool.GetElementReferenceAt(handle.ID, handle.Generation, out var exist);
@@ -223,12 +281,28 @@ public sealed unsafe partial class JobScheduler : IDisposable
             var handleCount = Math.Min(jobInfo.jobRanges.TotalBatches, _workerThreads.Length);
             var tier = (int)jobInfo.priority;
 
+            // Register multi-batch jobs before Created -> Scheduled so MarkJobComplete always sees the slot index.
+            var activeSlotPlusOne = 0;
+            if (handleCount > 1)
+            {
+                activeSlotPlusOne = TryRegisterActiveParallelJob(handle);
+                if (activeSlotPlusOne > 0)
+                {
+                    jobInfo.activeParallelSlotPlusOne = activeSlotPlusOne;
+                }
+            }
+
             var spin = new SpinWait();
             while (true)
             {
                 var stateVal = Volatile.Read(ref jobInfo.state);
-                if (JobUtility.GetState(stateVal) != JobState.Created)
+                if (JobUtility.GetGeneration(stateVal) != handle.Generation || JobUtility.GetState(stateVal) != JobState.Created)
                 {
+                    if (activeSlotPlusOne > 0)
+                    {
+                        jobInfo.activeParallelSlotPlusOne = 0;
+                        UnregisterActiveParallelJob(activeSlotPlusOne);
+                    }
                     return;
                 }
 
@@ -248,12 +322,14 @@ public sealed unsafe partial class JobScheduler : IDisposable
                 return;
             }
 
+            // Enqueue once when registered in _activeParallelJobs; fall back to handleCount copies if the table is full.
+            var enqueueCount = activeSlotPlusOne > 0 ? 1 : handleCount;
             var i = 0;
 
             if (preferLocal && WorkerThread.IsWorkerThread)
             {
                 var index = WorkerThread.ThreadIndex;
-                for (; i < handleCount; i++)
+                for (; i < enqueueCount; i++)
                 {
                     if (!_workerThreads[index].LocalQueues[tier].TryPush(handle))
                     {
@@ -262,12 +338,12 @@ public sealed unsafe partial class JobScheduler : IDisposable
                 }
             }
 
-            for (; i < handleCount; i++)
+            for (; i < enqueueCount; i++)
             {
                 _jobQueues[tier].Enqueue(handle);
             }
 
-            _workSignal.Release(handleCount);
+            NotifySleepingWorkers(handleCount);
         }
     }
 
@@ -356,6 +432,11 @@ public sealed unsafe partial class JobScheduler : IDisposable
             }
 
             var stateVal = Volatile.Read(ref parentInfo.state);
+            if (JobUtility.GetGeneration(stateVal) != parentJob.Generation)
+            {
+                return false;
+            }
+
             var state = JobUtility.GetState(stateVal);
             var rc = JobUtility.GetRefCount(stateVal);
 
@@ -425,6 +506,7 @@ public sealed unsafe partial class JobScheduler : IDisposable
 
         var id = _jobInfoPool.Add(jobInfo, out var generation);
         ref var infoInPool = ref _jobInfoPool.GetElementReferenceAt(id, generation, out _);
+        Volatile.Write(ref infoInPool.state, ((long)generation << JobUtility.GEN_SHIFT) | JobUtility.JOBSTATE_CREATED);
 
         var handle = new JobHandle(id, generation);
 
@@ -454,6 +536,11 @@ public sealed unsafe partial class JobScheduler : IDisposable
                 }
 
                 var stateVal = Volatile.Read(ref depJobInfo.state);
+                if (JobUtility.GetGeneration(stateVal) != dependency.Generation)
+                {
+                    break;
+                }
+
                 var state = JobUtility.GetState(stateVal);
 
                 if (state == JobState.Completed || state == JobState.Invalid)
@@ -554,9 +641,76 @@ public sealed unsafe partial class JobScheduler : IDisposable
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    internal void WaitForWork(int timeout)
+    internal void EnterSleep()
     {
-        _workSignal.Wait(timeout, _cts.Token);
+        Interlocked.Increment(ref _sleepingWorkerCount);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal void CancelSleep()
+    {
+        var sleeping = Volatile.Read(ref _sleepingWorkerCount);
+        while (sleeping > 0)
+        {
+            if (Interlocked.CompareExchange(ref _sleepingWorkerCount, sleeping - 1, sleeping) == sleeping)
+            {
+                return;
+            }
+
+            sleeping = Volatile.Read(ref _sleepingWorkerCount);
+        }
+
+        // A producer already claimed our sleep token and released _workSignal; consume that permit.
+        _workSignal.Wait(_cts.Token);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal void WaitForWork()
+    {
+        _workSignal.Wait(_cts.Token);
+    }
+
+    internal bool TryFindActiveParallelJob(int startOffset, out JobHandle outHandle)
+    {
+        if (Volatile.Read(ref _activeParallelCount) <= 0)
+        {
+            outHandle = JobHandle.Invalid;
+            return false;
+        }
+
+        for (var i = 0; i < _ACTIVE_PARALLEL_CAPACITY; i++)
+        {
+            var slot = (startOffset + i) & (_ACTIVE_PARALLEL_CAPACITY - 1);
+            var packed = Volatile.Read(ref _activeParallelJobs[slot]);
+            if (packed == 0)
+            {
+                continue;
+            }
+
+            var candidate = UnpackHandle(packed);
+            ref var jobInfo = ref _jobInfoPool.GetElementReferenceAt(candidate.ID, candidate.Generation, out var exist);
+            if (!exist)
+            {
+                continue;
+            }
+
+            var stateVal = Volatile.Read(ref jobInfo.state);
+            if (JobUtility.GetGeneration(stateVal) != candidate.Generation)
+            {
+                continue;
+            }
+
+            var state = JobUtility.GetState(stateVal);
+            if (state == JobState.Scheduled ||
+                (state == JobState.Running && JobUtility.GetRefCount(stateVal) > 0 && Volatile.Read(ref jobInfo.jobRanges.currentIndex) < jobInfo.jobRanges.totalIteration))
+            {
+                outHandle = candidate;
+                return true;
+            }
+        }
+
+        outHandle = JobHandle.Invalid;
+        return false;
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -594,10 +748,13 @@ public sealed unsafe partial class JobScheduler : IDisposable
         }
 
         // NOTE: Because we call this on the thread that get rc = 0, not the last one to complete. So we can directly set state to Completed without caring about RC. This also means we don't need to preserve upper bits.
+        var expectedRunning = ((long)handle.Generation << JobUtility.GEN_SHIFT) | JobUtility.JOBSTATE_RUNNING;
+        var newCompleted = ((long)handle.Generation << JobUtility.GEN_SHIFT) | JobUtility.JOBSTATE_COMPLETED;
         var spin = new SpinWait();
-        while (Interlocked.CompareExchange(ref info.state, JobUtility.JOBSTATE_COMPLETED, JobUtility.JOBSTATE_RUNNING) != JobUtility.JOBSTATE_RUNNING)
+        while (Interlocked.CompareExchange(ref info.state, newCompleted, expectedRunning) != expectedRunning)
         {
-            if (!_jobInfoPool.Contains(handle.ID, handle.Generation) || JobUtility.ReadState(ref info) == JobState.Completed)
+            var curState = Volatile.Read(ref info.state);
+            if (!_jobInfoPool.Contains(handle.ID, handle.Generation) || JobUtility.GetGeneration(curState) != handle.Generation || JobUtility.GetState(curState) == JobState.Completed)
             {
                 return;
             }
@@ -621,6 +778,13 @@ public sealed unsafe partial class JobScheduler : IDisposable
         FreeEdgeChain(ref info.firstUpstreamEdgeIndex);
 
         var parentJob = info.parentJob;
+        var activeSlotPlusOne = info.activeParallelSlotPlusOne;
+        info.activeParallelSlotPlusOne = 0;
+
+        if (activeSlotPlusOne > 0)
+        {
+            UnregisterActiveParallelJob(activeSlotPlusOne);
+        }
 
         if (info.pFreeFunc != null)
         {

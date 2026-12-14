@@ -68,6 +68,11 @@ internal class WorkerThread : IDisposable
         var seq = (int)((SEQUENCE_TABLE >> (tick * 6)) & 0x3F);
         var helperThreadCount = _scheduler.ExternalHelperThreadCount;
 
+        if (_scheduler.TryFindActiveParallelJob(_threadIndex, out handle))
+        {
+            return true;
+        }
+
         for (var offset = 0; offset < 3; offset++)
         {
             var p = (seq >> (offset * 2)) & 0x3;
@@ -81,6 +86,11 @@ internal class WorkerThread : IDisposable
             {
                 return true;
             }
+        }
+
+        if (_scheduler.TryFindActiveParallelJob(_threadIndex, out handle))
+        {
+            return true;
         }
 
         for (var offset = 0; offset < 3; offset++)
@@ -124,8 +134,6 @@ internal class WorkerThread : IDisposable
                 {
                     if (TryFindJob(out handle))
                     {
-                        _scheduler.WaitForWork(0); // Consume the signal if we found work immediately
-
                         found = true;
                         break;
                     }
@@ -133,29 +141,51 @@ internal class WorkerThread : IDisposable
                     spin.SpinOnce(-1);
                 }
 
-                // If we didn't find a job after spinning, wait for a signal
+                // If we didn't find a job after spinning, register as sleeping and re-check to prevent lost wakeups.
                 if (!found)
                 {
                     _scheduler.BroadcastStateChange(t_threadIndex, WorkerThreadState.Idle);
 
-                    try
+                    _scheduler.EnterSleep();
+                    if (TryFindJob(out handle))
                     {
-                        _scheduler.WaitForWork(Timeout.Infinite);
-                    }
-                    catch (OperationCanceledException)
-                    {
-                        break;
-                    }
+                        try
+                        {
+                            _scheduler.CancelSleep();
+                        }
+                        catch (OperationCanceledException)
+                        {
+                            break;
+                        }
 
-                    _scheduler.BroadcastStateChange(t_threadIndex, WorkerThreadState.Spinning);
-
-                    if (!TryFindJob(out handle))
+                        _scheduler.BroadcastStateChange(t_threadIndex, WorkerThreadState.Spinning);
+                    }
+                    else
                     {
-                        continue;
+                        try
+                        {
+                            _scheduler.WaitForWork();
+                        }
+                        catch (OperationCanceledException)
+                        {
+                            break;
+                        }
+
+                        _scheduler.BroadcastStateChange(t_threadIndex, WorkerThreadState.Spinning);
+
+                        if (!TryFindJob(out handle))
+                        {
+                            continue;
+                        }
                     }
                 }
 
-                JobUtility.TryExecuteJob(_scheduler, handle, t_threadIndex);
+                // Execute and immediately drain any further queued/stale handles without resetting spin state.
+                do
+                {
+                    JobUtility.TryExecuteJob(_scheduler, handle, t_threadIndex);
+                }
+                while (!_scheduler.IsCancellationRequested && TryFindJob(out handle));
             }
             catch (Exception ex)
             {
