@@ -22,12 +22,12 @@ public class JobBecnh
     private const int SIZE = 102400;
     private const int BATCH_SIZE = 256;
 
-    private JobScheduler _scheduler;
+    private JobScheduler _scheduler = null!;
 
-    private int[] _a;
-    private int[] _b;
-    private int[] _c;
-    private Task[] _tasks;
+    private int[] _a = null!;
+    private int[] _b = null!;
+    private int[] _c = null!;
+    private Task[] _tasks = null!;
 
     [GlobalSetup]
     public void Setup()
@@ -66,34 +66,34 @@ public class JobBecnh
         _scheduler.Wait(handle);
     }
 
-    [Benchmark]
-    public void ParallelFor()
-    {
-        Parallel.ForEach(Partitioner.Create(0, SIZE, BATCH_SIZE), range =>
-        {
-            for (var i = range.Item1; i < range.Item2; i++)
-            {
-                _c[i] = _a[i] + _b[i];
-            }
-        });
-    }
-
-    [Benchmark]
-    public void TaskRun()
-    {
-        for (var i = 0; i < _tasks.Length; i++)
-        {
-            var start = i * BATCH_SIZE;
-            var end = Math.Min(start + BATCH_SIZE, SIZE);
-            _tasks[i] = Task.Run(() =>
-            {
-                for (var j = start; j < end; j++)
-                {
-                    _c[j] = _a[j] + _b[j];
-                }
-            });
-        }
-
-        Task.WaitAll(_tasks);
-    }
+    // [Benchmark]
+    // public void ParallelFor()
+    // {
+    //     Parallel.ForEach(Partitioner.Create(0, SIZE, BATCH_SIZE), range =>
+    //     {
+    //         for (var i = range.Item1; i < range.Item2; i++)
+    //         {
+    //             _c[i] = _a[i] + _b[i];
+    //         }
+    //     });
+    // }
+    // 
+    // [Benchmark]
+    // public void TaskRun()
+    // {
+    //     for (var i = 0; i < _tasks.Length; i++)
+    //     {
+    //         var start = i * BATCH_SIZE;
+    //         var end = Math.Min(start + BATCH_SIZE, SIZE);
+    //         _tasks[i] = Task.Run(() =>
+    //         {
+    //             for (var j = start; j < end; j++)
+    //             {
+    //                 _c[j] = _a[j] + _b[j];
+    //             }
+    //         });
+    //     }
+    // 
+    //     Task.WaitAll(_tasks);
+    // }
 }

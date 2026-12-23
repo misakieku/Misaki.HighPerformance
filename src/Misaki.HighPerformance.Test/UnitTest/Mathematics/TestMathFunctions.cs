@@ -287,6 +287,12 @@ public class TestMathFunctions
         Assert.AreEqual(1f, result.x, 1e-6f); // condition is true, so select a.x
         Assert.AreEqual(5f, result.y, 1e-6f); // condition is false, so select b.y
         Assert.AreEqual(3f, result.z, 1e-6f); // condition is true, so select a.z
+
+        var mask4 = new bool4(true, false, true, false);
+        Assert.AreEqual(new int4(1, 6, 3, 8), math.select(new int4(1, 2, 3, 4), new int4(5, 6, 7, 8), mask4));
+        Assert.AreEqual(new uint4(1u, 6u, 3u, 8u), math.select(new uint4(1u, 2u, 3u, 4u), new uint4(5u, 6u, 7u, 8u), mask4));
+        Assert.AreEqual(new float4(1f, 6f, 3f, 8f), math.select(new float4(1f, 2f, 3f, 4f), new float4(5f, 6f, 7f, 8f), mask4));
+        Assert.AreEqual(new double4(1.0, 6.0, 3.0, 8.0), math.select(new double4(1.0, 2.0, 3.0, 4.0), new double4(5.0, 6.0, 7.0, 8.0), mask4));
     }
 
     [TestMethod]
@@ -347,5 +353,72 @@ public class TestMathFunctions
         Assert.AreEqual(0.3535534f, refracted.x, 1e-6f);
         Assert.AreEqual(-0.9354144f, refracted.y, 1e-6f);
         Assert.AreEqual(0f, refracted.z, 1e-6f);
+    }
+
+    [TestMethod]
+    public void TestVectorAndMatrixHash()
+    {
+        // Order sensitivity and determinism for vectors across all scalar types
+        Assert.AreEqual(math.hash(new float2(1f, 2f)), math.hash(new float2(1f, 2f)));
+        Assert.AreNotEqual(math.hash(new float2(1f, 2f)), math.hash(new float2(2f, 1f)));
+        Assert.AreNotEqual(math.hash(new float3(1f, 2f, 3f)), math.hash(new float3(3f, 2f, 1f)));
+        Assert.AreNotEqual(math.hash(new float4(1f, 0f, 0f, 0f)), math.hash(new float4(-1f, 0f, 0f, 0f)));
+        Assert.AreNotEqual(math.hash(new float4(1f, 0f, 0f, 0f)) & 0xFFu, math.hash(new float4(-1f, 0f, 0f, 0f)) & 0xFFu);
+
+        Assert.AreNotEqual(math.hash(new double2(1.0, 2.0)), math.hash(new double2(2.0, 1.0)));
+        Assert.AreNotEqual(math.hash(new double3(1.0, 2.0, 3.0)), math.hash(new double3(1.0, 3.0, 2.0)));
+        Assert.AreNotEqual(math.hash(new double4(1.0, 2.0, 3.0, 4.0)), math.hash(new double4(4.0, 2.0, 3.0, 1.0)));
+
+        Assert.AreNotEqual(math.hash(new half2((Half)1f, (Half)2f)), math.hash(new half2((Half)2f, (Half)1f)));
+        Assert.AreNotEqual(math.hash(new half3((Half)1f, (Half)2f, (Half)3f)), math.hash(new half3((Half)3f, (Half)2f, (Half)1f)));
+        Assert.AreNotEqual(math.hash(new half4((Half)1f, (Half)2f, (Half)3f, (Half)4f)), math.hash(new half4((Half)4f, (Half)2f, (Half)3f, (Half)1f)));
+
+        Assert.AreNotEqual(math.hash(new int2(1, 2)), math.hash(new int2(2, 1)));
+        Assert.AreNotEqual(math.hash(new int3(1, 2, 3)), math.hash(new int3(1, 3, 2)));
+        Assert.AreNotEqual(math.hash(new int4(1, 2, 3, 4)), math.hash(new int4(4, 2, 3, 1)));
+
+        Assert.AreNotEqual(math.hash(new uint2(1u, 2u)), math.hash(new uint2(2u, 1u)));
+        Assert.AreNotEqual(math.hash(new uint3(1u, 2u, 3u)), math.hash(new uint3(1u, 3u, 2u)));
+        Assert.AreNotEqual(math.hash(new uint4(1u, 2u, 3u, 4u)), math.hash(new uint4(4u, 2u, 3u, 1u)));
+
+        Assert.AreNotEqual(math.hash(new bool2(true, false)), math.hash(new bool2(false, true)));
+        Assert.AreNotEqual(math.hash(new bool3(true, false, false)), math.hash(new bool3(false, false, true)));
+        Assert.AreNotEqual(math.hash(new bool4(true, false, false, false)), math.hash(new bool4(false, false, false, true)));
+
+        // Non-canonical truthy bool lanes hash identically to canonical true
+        var bCanonical = new bool4(true, false, true, false);
+        var bNonCanonical = bCanonical;
+        bNonCanonical.x = 1u;
+        bNonCanonical.z = 42u;
+        Assert.AreEqual(math.hash(bCanonical), math.hash(bNonCanonical));
+        Assert.AreEqual(math.hashwide(bCanonical), math.hashwide(bNonCanonical));
+
+        // Wide hashes return matching row/component dimension
+        uint2 hw2 = math.hashwide(new float2(1f, 2f));
+        uint3 hw3 = math.hashwide(new int3(1, 2, 3));
+        uint4 hw4 = math.hashwide(new double4(1.0, 2.0, 3.0, 4.0));
+        Assert.AreNotEqual(hw2.x, hw2.y);
+        Assert.AreNotEqual(hw3.x, hw3.y);
+        Assert.AreNotEqual(hw4.x, hw4.y);
+
+        // Matrix hashing (column order sensitivity + non-square + bool)
+        var c0 = new float2(1f, 2f);
+        var c1 = new float2(3f, 4f);
+        Assert.AreEqual(math.hash(new float2x2(c0, c1)), math.hash(new float2x2(c0, c1)));
+        Assert.AreNotEqual(math.hash(new float2x2(c0, c1)), math.hash(new float2x2(c1, c0)));
+
+        var m3x2A = new int3x2(new int3(1, 2, 3), new int3(4, 5, 6));
+        var m3x2B = new int3x2(new int3(4, 5, 6), new int3(1, 2, 3));
+        uint3 m3x2Wide = math.hashwide(m3x2A);
+        Assert.AreNotEqual(math.hash(m3x2A), math.hash(m3x2B));
+        Assert.AreNotEqual(m3x2Wide, math.hashwide(m3x2B));
+
+        var bmA = new bool2x2(new bool2(true, false), new bool2(false, false));
+        var bmB = new bool2x2(new bool2(false, false), new bool2(true, false));
+        Assert.AreNotEqual(math.hash(bmA), math.hash(bmB));
+
+        var d4x4 = new double4x4(new double4(1), new double4(2), new double4(3), new double4(4));
+        Assert.AreEqual(math.hash(d4x4), math.hash(d4x4));
+        Assert.AreNotEqual(0u, math.hash(d4x4));
     }
 }

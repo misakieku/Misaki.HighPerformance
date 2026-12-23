@@ -2935,7 +2935,7 @@ public static partial class math
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static int4 select(int4 trueValue, int4 falseValue, bool4 test)
     {
-        return Vector128.ConditionalSelect(Vector128.AsInt32(test.__v), falseValue.__v, trueValue.__v).Asint4();
+        return Vector128.ConditionalSelect(Vector128.AsInt32(test.__v), trueValue.__v, falseValue.__v).Asint4();
     }
 
 
@@ -3026,7 +3026,7 @@ public static partial class math
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static uint4 select(uint4 trueValue, uint4 falseValue, bool4 test)
     {
-        return Vector128.ConditionalSelect(test.__v, falseValue.__v, trueValue.__v).Asuint4();
+        return Vector128.ConditionalSelect(test.__v, trueValue.__v, falseValue.__v).Asuint4();
     }
 
 
@@ -3246,7 +3246,7 @@ public static partial class math
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static double4 select(double4 trueValue, double4 falseValue, bool4 test)
     {
-        return Vector256.ConditionalSelect(Vector256.AsDouble(UnpackVector128(test.__v)), falseValue.__v, trueValue.__v).Asdouble4();
+        return Vector256.ConditionalSelect(Vector256.AsDouble(UnpackVector128(test.__v)), trueValue.__v, falseValue.__v).Asdouble4();
     }
 
 

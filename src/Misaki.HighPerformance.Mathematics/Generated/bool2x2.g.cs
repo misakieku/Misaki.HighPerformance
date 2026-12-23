@@ -152,5 +152,26 @@ public static partial class math
     public static bool2x2 transpose(bool2x2 m) =>
         new(m.GetRow(0), m.GetRow(1));
 
+    [global::System.Runtime.CompilerServices.MethodImpl(global::System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public static uint2 hashwide(bool2x2 v)
+    {
+        return unchecked((hashwide(v.c0) * 0x9E3779B9u) + (hashwide(v.c1) * 0x85EBCA77u) + 0x165667B1u);
+    }
+
+    [global::System.Runtime.CompilerServices.MethodImpl(global::System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public static uint hash(bool2x2 v)
+    {
+        unchecked
+        {
+            var h = csum(hashwide(v));
+            h ^= h >> 15;
+            h *= 0x85EBCA77u;
+            h ^= h >> 13;
+            h *= 0xC2B2AE3Du;
+            h ^= h >> 16;
+            return h;
+        }
+    }
+
 }
 #pragma warning restore CS8981

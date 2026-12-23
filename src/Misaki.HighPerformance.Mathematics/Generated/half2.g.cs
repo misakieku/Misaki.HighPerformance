@@ -624,6 +624,31 @@ public static partial class math
     public static half2 project(half2 v, half2 onNormal) => onNormal * (dot(v, onNormal) / dot(onNormal, onNormal));
 
     [global::System.Runtime.CompilerServices.MethodImpl(global::System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public static uint2 hashwide(half2 v)
+    {
+        unchecked
+        {
+            var u = new uint2((uint)global::System.BitConverter.HalfToUInt16Bits(v.x), (uint)global::System.BitConverter.HalfToUInt16Bits(v.y));
+            return ((u ^ (u >> 16)) * new uint2(0x9E3779B9u, 0x85EBCA77u)) + 0x165667B1u;
+        }
+    }
+
+    [global::System.Runtime.CompilerServices.MethodImpl(global::System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public static uint hash(half2 v)
+    {
+        unchecked
+        {
+            var h = csum(hashwide(v));
+            h ^= h >> 15;
+            h *= 0x85EBCA77u;
+            h ^= h >> 13;
+            h *= 0xC2B2AE3Du;
+            h ^= h >> 16;
+            return h;
+        }
+    }
+
+    [global::System.Runtime.CompilerServices.MethodImpl(global::System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
     public static global::System.Half shuffle(half2 left, half2 right, ShuffleComponent x) =>
         select_shuffle_component(left, right, x);
 

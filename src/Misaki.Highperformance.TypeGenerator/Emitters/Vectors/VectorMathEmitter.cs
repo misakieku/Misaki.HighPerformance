@@ -54,6 +54,7 @@ public static class VectorMathEmitter
             if (vec.Element.IsBool)
             {
                 EmitLogicFunctions(writer, vec, comps);
+                EmitHashFunctions(writer, vec, comps);
                 EmitShuffleMethods(writer, vec);
                 writer.WriteLine("#pragma warning restore CS8981");
                 return;
@@ -86,7 +87,10 @@ public static class VectorMathEmitter
                 EmitLinearAlgebra(writer, vec, comps);
             }
 
-            // 8. Shuffle methods
+            // 8. Hashing
+            EmitHashFunctions(writer, vec, comps);
+
+            // 9. Shuffle methods
             EmitShuffleMethods(writer, vec);
         }
         writer.WriteLine("#pragma warning restore CS8981");
@@ -430,6 +434,62 @@ public static class VectorMathEmitter
             writer.WriteLine($"    new(x.y * y.z - x.z * y.y, x.z * y.x - x.x * y.z, x.x * y.y - x.y * y.x);");
             writer.WriteLine();
         }
+    }
+
+    private static readonly string[] s_hashPrimes = ["0x9E3779B9u", "0x85EBCA77u", "0xC2B2AE3Du", "0x27D4EB2Fu"];
+
+    private static void EmitHashFunctions(CodeWriter writer, VectorType vec, IReadOnlyList<string> comps)
+    {
+        var uintVec = vec.UIntVectorName;
+        var lanePrimes = string.Join(", ", s_hashPrimes.Take(vec.Dimension));
+
+        var toUIntExpr = vec.Element.Kind switch
+        {
+            ScalarKind.UInt => "v",
+            ScalarKind.Int or ScalarKind.Float => "asuint(v)",
+            ScalarKind.Double => "fold_to_uint(v)",
+            ScalarKind.Half => $"new {uintVec}({string.Join(", ", comps.Select(c => $"(uint)global::System.BitConverter.HalfToUInt16Bits(v.{c})"))})",
+            ScalarKind.Bool => $"new {uintVec}({string.Join(", ", comps.Select(c => $"v.{c} != 0 ? 1u : 0u"))})",
+            _ => throw new global::System.NotSupportedException($"Unsupported scalar kind for hashing: {vec.Element.Kind}")
+        };
+
+        writer.WriteLine(FileHeaderEmitter.InlineMethodAttribute);
+        writer.WriteLine($"public static {uintVec} hashwide({vec.Name} v)");
+        using (writer.Scope(""))
+        {
+            writer.WriteLine("unchecked");
+            using (writer.Scope(""))
+            {
+                if (vec.Element.Kind == ScalarKind.UInt)
+                {
+                    writer.WriteLine($"return ((v ^ (v >> 16)) * new {uintVec}({lanePrimes})) + 0x165667B1u;");
+                }
+                else
+                {
+                    writer.WriteLine($"var u = {toUIntExpr};");
+                    writer.WriteLine($"return ((u ^ (u >> 16)) * new {uintVec}({lanePrimes})) + 0x165667B1u;");
+                }
+            }
+        }
+        writer.WriteLine();
+
+        writer.WriteLine(FileHeaderEmitter.InlineMethodAttribute);
+        writer.WriteLine($"public static uint hash({vec.Name} v)");
+        using (writer.Scope(""))
+        {
+            writer.WriteLine("unchecked");
+            using (writer.Scope(""))
+            {
+                writer.WriteLine("var h = csum(hashwide(v));");
+                writer.WriteLine("h ^= h >> 15;");
+                writer.WriteLine("h *= 0x85EBCA77u;");
+                writer.WriteLine("h ^= h >> 13;");
+                writer.WriteLine("h *= 0xC2B2AE3Du;");
+                writer.WriteLine("h ^= h >> 16;");
+                writer.WriteLine("return h;");
+            }
+        }
+        writer.WriteLine();
     }
 
     private static void EmitShuffleMethods(CodeWriter writer, VectorType vec)

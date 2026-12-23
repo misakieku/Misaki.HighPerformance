@@ -188,6 +188,27 @@ public static partial class math
         new(m.GetRow(0), m.GetRow(1), m.GetRow(2), m.GetRow(3));
 
     [global::System.Runtime.CompilerServices.MethodImpl(global::System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public static uint4 hashwide(double4x3 v)
+    {
+        return unchecked((hashwide(v.c0) * 0x9E3779B9u) + (hashwide(v.c1) * 0x85EBCA77u) + (hashwide(v.c2) * 0xC2B2AE3Du) + 0x165667B1u);
+    }
+
+    [global::System.Runtime.CompilerServices.MethodImpl(global::System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public static uint hash(double4x3 v)
+    {
+        unchecked
+        {
+            var h = csum(hashwide(v));
+            h ^= h >> 15;
+            h *= 0x85EBCA77u;
+            h ^= h >> 13;
+            h *= 0xC2B2AE3Du;
+            h ^= h >> 16;
+            return h;
+        }
+    }
+
+    [global::System.Runtime.CompilerServices.MethodImpl(global::System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
     public static double4 mul(double4x3 m, double3 v) =>
         m.c0 * v.x + m.c1 * v.y + m.c2 * v.z;
 

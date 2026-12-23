@@ -275,4 +275,25 @@ public class TestQuaternion
         Assert.AreEqual(1f, rotatedUp.y, 1e-6f);
         Assert.AreEqual(0f, rotatedUp.z, 1e-6f);
     }
+
+    [TestMethod]
+    public void TestHashAndGetHashCode()
+    {
+        var q1 = quaternion.identity;
+        var q2 = quaternion.AxisAngle(new float3(0f, 1f, 0f), math.PI / 2f);
+
+        Assert.AreEqual(math.hash(q1.value), math.hash(q1));
+        Assert.AreEqual(math.hashwide(q1.value), math.hashwide(q1));
+        Assert.AreEqual((int)math.hash(q1), q1.GetHashCode());
+        Assert.AreNotEqual(math.hash(q1), math.hash(q2));
+        Assert.AreNotEqual(q1.GetHashCode(), q2.GetHashCode());
+
+        var rt1 = new RigidTransform(q1, new float3(1f, 2f, 3f));
+        var rt2 = new RigidTransform(q2, new float3(1f, 2f, 3f));
+        Assert.AreNotEqual(rt1.GetHashCode(), rt2.GetHashCode());
+
+        var dq1 = DualQuaternion.Create(q1, new float3(1f, 2f, 3f));
+        var dq2 = DualQuaternion.Create(q2, new float3(1f, 2f, 3f));
+        Assert.AreNotEqual(dq1.GetHashCode(), dq2.GetHashCode());
+    }
 }

@@ -2995,6 +2995,31 @@ public static partial class math
     public static double4 project(double4 v, double4 onNormal) => onNormal * (dot(v, onNormal) / dot(onNormal, onNormal));
 
     [global::System.Runtime.CompilerServices.MethodImpl(global::System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public static uint4 hashwide(double4 v)
+    {
+        unchecked
+        {
+            var u = fold_to_uint(v);
+            return ((u ^ (u >> 16)) * new uint4(0x9E3779B9u, 0x85EBCA77u, 0xC2B2AE3Du, 0x27D4EB2Fu)) + 0x165667B1u;
+        }
+    }
+
+    [global::System.Runtime.CompilerServices.MethodImpl(global::System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public static uint hash(double4 v)
+    {
+        unchecked
+        {
+            var h = csum(hashwide(v));
+            h ^= h >> 15;
+            h *= 0x85EBCA77u;
+            h ^= h >> 13;
+            h *= 0xC2B2AE3Du;
+            h ^= h >> 16;
+            return h;
+        }
+    }
+
+    [global::System.Runtime.CompilerServices.MethodImpl(global::System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
     public static double shuffle(double4 left, double4 right, ShuffleComponent x) =>
         select_shuffle_component(left, right, x);
 

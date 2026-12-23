@@ -427,6 +427,31 @@ public static partial class math
         (x.x & x.y) != 0;
 
     [global::System.Runtime.CompilerServices.MethodImpl(global::System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public static uint2 hashwide(bool2 v)
+    {
+        unchecked
+        {
+            var u = new uint2(v.x != 0 ? 1u : 0u, v.y != 0 ? 1u : 0u);
+            return ((u ^ (u >> 16)) * new uint2(0x9E3779B9u, 0x85EBCA77u)) + 0x165667B1u;
+        }
+    }
+
+    [global::System.Runtime.CompilerServices.MethodImpl(global::System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public static uint hash(bool2 v)
+    {
+        unchecked
+        {
+            var h = csum(hashwide(v));
+            h ^= h >> 15;
+            h *= 0x85EBCA77u;
+            h ^= h >> 13;
+            h *= 0xC2B2AE3Du;
+            h ^= h >> 16;
+            return h;
+        }
+    }
+
+    [global::System.Runtime.CompilerServices.MethodImpl(global::System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
     public static bool shuffle(bool2 left, bool2 right, ShuffleComponent x) =>
         select_shuffle_component(left, right, x);
 

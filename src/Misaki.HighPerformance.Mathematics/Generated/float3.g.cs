@@ -1298,6 +1298,31 @@ public static partial class math
         new(x.y * y.z - x.z * y.y, x.z * y.x - x.x * y.z, x.x * y.y - x.y * y.x);
 
     [global::System.Runtime.CompilerServices.MethodImpl(global::System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public static uint3 hashwide(float3 v)
+    {
+        unchecked
+        {
+            var u = asuint(v);
+            return ((u ^ (u >> 16)) * new uint3(0x9E3779B9u, 0x85EBCA77u, 0xC2B2AE3Du)) + 0x165667B1u;
+        }
+    }
+
+    [global::System.Runtime.CompilerServices.MethodImpl(global::System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public static uint hash(float3 v)
+    {
+        unchecked
+        {
+            var h = csum(hashwide(v));
+            h ^= h >> 15;
+            h *= 0x85EBCA77u;
+            h ^= h >> 13;
+            h *= 0xC2B2AE3Du;
+            h ^= h >> 16;
+            return h;
+        }
+    }
+
+    [global::System.Runtime.CompilerServices.MethodImpl(global::System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
     public static float shuffle(float3 left, float3 right, ShuffleComponent x) =>
         select_shuffle_component(left, right, x);
 

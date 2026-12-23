@@ -35,7 +35,10 @@ public static class MatrixMathEmitter
             writer.WriteLine($"    new({string.Join(", ", Enumerable.Range(0, mat.Rows).Select(r => $"m.GetRow({r})"))});");
             writer.WriteLine();
 
-            // 3. Multiplications (only for arithmetic types)
+            // 3. Hashing (works for all types including bool!)
+            EmitHashFunctions(writer, mat);
+
+            // 4. Multiplications (only for arithmetic types)
             if (mat.Element.Capabilities.HasFlag(TypeCapabilities.Arithmetic))
             {
                 EmitMultiplications(writer, mat);
@@ -51,6 +54,40 @@ public static class MatrixMathEmitter
             }
         }
         writer.WriteLine("#pragma warning restore CS8981");
+    }
+
+    private static readonly string[] s_hashPrimes = ["0x9E3779B9u", "0x85EBCA77u", "0xC2B2AE3Du", "0x27D4EB2Fu"];
+
+    private static void EmitHashFunctions(CodeWriter writer, MatrixType mat)
+    {
+        var colVec = mat.ColumnVector.UIntVectorName;
+        var terms = string.Join(" + ", mat.ColumnNames.Select((c, i) => $"(hashwide(v.{c}) * {s_hashPrimes[i]})"));
+
+        writer.WriteLine(FileHeaderEmitter.InlineMethodAttribute);
+        writer.WriteLine($"public static {colVec} hashwide({mat.Name} v)");
+        using (writer.Scope(""))
+        {
+            writer.WriteLine($"return unchecked({terms} + 0x165667B1u);");
+        }
+        writer.WriteLine();
+
+        writer.WriteLine(FileHeaderEmitter.InlineMethodAttribute);
+        writer.WriteLine($"public static uint hash({mat.Name} v)");
+        using (writer.Scope(""))
+        {
+            writer.WriteLine("unchecked");
+            using (writer.Scope(""))
+            {
+                writer.WriteLine("var h = csum(hashwide(v));");
+                writer.WriteLine("h ^= h >> 15;");
+                writer.WriteLine("h *= 0x85EBCA77u;");
+                writer.WriteLine("h ^= h >> 13;");
+                writer.WriteLine("h *= 0xC2B2AE3Du;");
+                writer.WriteLine("h ^= h >> 16;");
+                writer.WriteLine("return h;");
+            }
+        }
+        writer.WriteLine();
     }
 
     private static void EmitMultiplications(CodeWriter writer, MatrixType mat)

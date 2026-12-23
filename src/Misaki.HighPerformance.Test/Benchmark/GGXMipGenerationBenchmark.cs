@@ -33,9 +33,7 @@ internal unsafe struct GGXMipGenerationJobSPMD : IJobSPMD<float, int>
     private static Vector2<TFloat, float> Hammersley<TFloat>(int i, uint N, float* lut)
         where TFloat : unmanaged, ISPMDLane<TFloat, float>
     {
-        var x = i / N;
-        var y = TFloat.Load(lut + i);
-        return MathV.Create<TFloat, float>(x, y);
+        return MathV.Create<TFloat, float>((float)i / N, lut[i]);
     }
 
     // --- GGX Importance Sampling ---
@@ -127,7 +125,6 @@ internal unsafe struct GGXMipGenerationJobSPMD : IJobSPMD<float, int>
 
         // For split-sum, we assume View and Reflection directions equal the Normal
         var V = N;
-        var R = N;
 
         var prefilteredColor = Vector3<TFloat, float>.Zero;
         var totalWeight = TFloat.Zero;
