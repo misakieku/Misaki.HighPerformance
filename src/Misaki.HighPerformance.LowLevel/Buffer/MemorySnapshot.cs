@@ -1,4 +1,6 @@
+#if MHP_ENABLE_STACKTRACE
 using System.Diagnostics;
+#endif
 using System.Text;
 
 namespace Misaki.HighPerformance.LowLevel.Buffer;
