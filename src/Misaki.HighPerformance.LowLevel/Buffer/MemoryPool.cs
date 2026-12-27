@@ -1,3 +1,4 @@
+using Misaki.HighPerformance.LowLevel.Utilities;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 
@@ -53,7 +54,15 @@ public unsafe struct MemoryPool<TAllocator, TOpts> : IDisposable
 
     private static void* Allocate(void* pAllocator, nuint size, nuint alignment, AllocationOption allocationOption)
     {
-        return ((TAllocator*)pAllocator)->Allocate(size, alignment, allocationOption);
+        var ptr = ((TAllocator*)pAllocator)->Allocate(size, alignment, allocationOption);
+#if MHP_ENABLE_SAFETY_CHECKS
+        if (ptr != null && allocationOption.HasOption(AllocationOption.None))
+        {
+            // Fill the allocated memory with a known pattern to help detect uninitialized memory usage.
+            MemoryUtility.MemSet(ptr, 0xCD, size);
+        }
+#endif
+        return ptr;
     }
 
     private static void* Reallocate(void* pAllocator, void* ptr, nuint oldSize, nuint newSize, nuint alignment, AllocationOption allocationOption)
